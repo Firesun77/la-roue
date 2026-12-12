@@ -34,6 +34,8 @@ DOSSIER = Path(__file__).parent
 SONS = DOSSIER / "sons"
 FICHIER_EFFETS = DOSSIER / "effets.txt"
 FICHIER_FENETRE = DOSSIER / "fenetre.txt"
+FICHIER_PERSO = DOSSIER / "perso.txt"         # réglages propres à ce PC (volumes…), jamais mis à jour
+FICHIER_SURPRISE = DOSSIER / "surprise.txt"   # se souvient si le mode surprise était coché
 FICHIER_LOG = DOSSIER / "log-video.txt"   # journal des vidéos, pour comprendre un problème
 CACHE = DOSSIER / "cache"                 # son des vidéos, récupéré une seule fois puis lu en local
 
@@ -176,6 +178,8 @@ def filtre_off():
 
 # ---- Voix (voix neuronale Microsoft « Denise » via edge-tts, secours : voix Windows) ----
 VOIX = "fr-FR-DeniseNeural"        # autres : fr-FR-HenriNeural, fr-FR-RemyMultilingualNeural
+VOIX_VITESSE = "+25%"               # plus rapide que la normale
+VOIX_VOLUME = "-40%"                # moins forte
 DOSSIER_VOIX = DOSSIER / "voix"     # chaque phrase n'est générée qu'une fois
 
 
@@ -184,7 +188,7 @@ def voix_windows(phrase):
               "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;"
               "$v = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like 'fr*' } | Select-Object -First 1;"
               "if ($v) { $s.SelectVoice($v.VoiceInfo.Name) };"
-              "$s.Rate = -1; $s.Volume = 100; $s.Speak($env:PHRASE_ROUE)")
+              "$s.Rate = 2; $s.Volume = 60; $s.Speak($env:PHRASE_ROUE)")
     subprocess.Popen(["powershell", "-NoProfile", "-Command", script],
                      env={**os.environ, "PHRASE_ROUE": phrase},
                      creationflags=subprocess.CREATE_NO_WINDOW)
@@ -192,14 +196,14 @@ def voix_windows(phrase):
 
 def _dire(phrase):
     import hashlib
-    fichier = DOSSIER_VOIX / (hashlib.sha1(f"{VOIX}|{phrase}".encode()).hexdigest()[:16] + ".mp3")
+    fichier = DOSSIER_VOIX / (hashlib.sha1(f"{VOIX}|{VOIX_VITESSE}|{VOIX_VOLUME}|{phrase}".encode()).hexdigest()[:16] + ".mp3")
     try:
         if not fichier.exists():
             import asyncio
             import edge_tts
             DOSSIER_VOIX.mkdir(exist_ok=True)
             tmp = fichier.with_suffix(".tmp")
-            asyncio.run(edge_tts.Communicate(phrase, VOIX).save(str(tmp)))
+            asyncio.run(edge_tts.Communicate(phrase, VOIX, rate=VOIX_VITESSE, volume=VOIX_VOLUME).save(str(tmp)))
             tmp.replace(fichier)
         if not shutil.which("ffplay"):
             raise RuntimeError("ffplay absent")
@@ -575,6 +579,16 @@ def lire_effets():
             erreurs.append(f"ligne {n} : " + ("FFmpeg absent" if not video_dispo else "lien YouTube manquant"))
             continue
         effets.append({"nom": nom, "type": typ, "valeur": valeur, "rarete": rarete, "volume": volume})
+    # perso.txt : « Nom ; vol=XXX » pour changer le volume d'un effet sur ce PC seulement
+    if FICHIER_PERSO.exists():
+        for ligne in FICHIER_PERSO.read_text(encoding="utf-8-sig").splitlines():
+            if ";" not in ligne or ligne.strip().startswith("#"):
+                continue
+            nom, reglage = (x.strip() for x in ligne.split(";", 1))
+            vol = re.fullmatch(r"vol(?:ume)?=?(\d+)%?", reglage.lower().replace(" ", ""))
+            for e in effets:
+                if vol and e["nom"].lower() == nom.lower():
+                    e["volume"] = max(10, min(600, int(vol.group(1))))
     return alterner(effets), erreurs
 
 
@@ -855,6 +869,12 @@ class Appli:
                        variable=self.surprise, command=self.programmer_surprise, bg=FOND, fg=CREME,
                        selectcolor=FOND2, activebackground=FOND, activeforeground=OR,
                        font=("Bahnschrift", 10, "bold"), cursor="hand2").pack(pady=(4, 2))
+        try:
+            if FICHIER_SURPRISE.read_text().strip() == "1":
+                self.surprise.set(True)
+                self.root.after(500, self.programmer_surprise)
+        except OSError:
+            pass
         self.etat = tk.Label(self.root, text="", bg=FOND, fg=DISCRET, font=("Bahnschrift", 9),
                              wraplength=480)
         self.etat.pack(pady=(0, 12))
@@ -1066,7 +1086,7 @@ class Appli:
             self.combo_tires = getattr(self, "combo_tires", []) + [e]
             self.plus_tard(1500, self.lancer)   # 2e effet du combo
         elif self.surprise.get() and typ not in SPECIAUX:
-            self.programmer_surprise()
+            self.programmer_surprise(discret=True)
 
     def flash(self, texte, secondes):
         """Grand texte clignotant DANS la fenêtre de la roue (jamais par-dessus le jeu)."""
@@ -1125,16 +1145,27 @@ class Appli:
         verifier_videos()
         if self.surprise.get() and self.prochaine_surprise and time.time() >= self.prochaine_surprise:
             self.prochaine_surprise = None
-            self.lancer()
+            if self.en_cours:
+                self.prochaine_surprise = time.time() + 20   # une roue tourne déjà : on réessaie juste après
+            else:
+                self.lancer()
+                if not self.en_cours:                         # la roue n'a pas pu partir : on reprogramme
+                    self.programmer_surprise(discret=True)
         self.root.after(100, self.boucle)
 
-    def programmer_surprise(self):
+    def programmer_surprise(self, discret=False):
+        try:
+            FICHIER_SURPRISE.write_text("1" if self.surprise.get() else "0")
+        except OSError:
+            pass
         if self.surprise.get():
             self.prochaine_surprise = time.time() + random.uniform(SURPRISE_MIN, SURPRISE_MAX) * 60
-            self.etat.config(text="Mode surprise activé… 👀")
+            if not discret:
+                self.etat.config(text="Mode surprise activé… 👀")
         else:
             self.prochaine_surprise = None
-            self.etat.config(text="Mode surprise coupé.")
+            if not discret:
+                self.etat.config(text="Mode surprise coupé.")
 
     def panique(self, silencieux=False, garder_video=False, garder=()):
         if not silencieux:

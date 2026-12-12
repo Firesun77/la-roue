@@ -20,6 +20,7 @@
 #   video         son d'une vidéo YouTube, à un moment au hasard (valeur = le lien)
 #   video_debut   pareil mais depuis le début (valeur = le lien)
 #                 son trop faible ? ajoute ; vol=250  (en %, 100 = normal, jusqu'à 600)
+#                 pour un volume différent sur UN SEUL PC : fichier perso.txt (ex. « Explique ; vol=250 »)
 #
 # Effets COURTS (une seule fois) :
 #   klaxon        un coup de klaxon
@@ -41,19 +42,19 @@
 #   mythique              rouge    x1    ★★★★   (le plus rare)
 
 Noir et blanc ; gris ; commun
-Négatif ; negatif ; rare
+Négatif ; negatif ; epique
 Clics inversés ; clics ; legendaire
 Retourné ; retourne ; mythique
 Bigard ; video ; https://www.youtube.com/watch?v=n_wWFUx13YE ; rare
 jackson ; video ; https://www.youtube.com/watch?v=-e7w7vMZ6cQ ; rare
-Explique ; video ; https://www.youtube.com/watch?v=Pexotm3opII ; vol=250 ; commun
+Explique ; video ; https://www.youtube.com/watch?v=Pexotm3opII ; commun
 mais c'etait sur enfaite ! ; video ; https://www.youtube.com/watch?v=zexeTY3347Y ; commun
 # --- nouveaux effets ---
 Sépia ; sepia ; commun
 Vision nocturne ; nocturne ; commun
 Daltonien ; daltonien ; commun
 Saturé ; sature ; commun
-Mode cave ; cave ; epique
+Mode cave ; cave ; rare
 Commentateur ; commentateur ; Attention, derrière toi | T'es nul | ratio | a droite, Non l'autre droite ! | Il est où le skill ? | Abandonne, c'est mieux ; rare
 Relance gratuite ; relance ; rare
 X2 ; double ; epique
