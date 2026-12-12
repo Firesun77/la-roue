@@ -33,6 +33,7 @@
 #                 vidéo 60 min ; klaxon, jumpscare, piège, voix : 2 fois ; message 2 fois plus long ;
 #                 daltonien : forcément SHINY
 #   relance       relance gratuite : la roue repart toute seule
+#   temps         ajoute du temps à la session en cours (valeur = minutes, ex. 15)
 #
 # RARETÉ (plus c'est rare, plus la part est petite sur la roue) :
 #   commun (par défaut)   vert     x16
@@ -41,8 +42,8 @@
 #   legendaire            or       x2    ★★★
 #   mythique              rouge    x1    ★★★★   (le plus rare)
 
-Noir et blanc ; gris ; commun
-Négatif ; negatif ; epique
+Noir et blanc ; gris ; rare
+Négatif ; negatif ; legendaire
 Clics inversés ; clics ; legendaire
 Retourné ; retourne ; mythique
 Bigard ; video ; https://www.youtube.com/watch?v=n_wWFUx13YE ; rare
@@ -50,11 +51,18 @@ jackson ; video ; https://www.youtube.com/watch?v=-e7w7vMZ6cQ ; vol=200 ; rare
 Explique ; video ; https://www.youtube.com/watch?v=Pexotm3opII ; commun
 mais c'etait sur enfaite ! ; video ; https://www.youtube.com/watch?v=zexeTY3347Y ; commun
 # --- nouveaux effets ---
-Sépia ; sepia ; commun
-Vision nocturne ; nocturne ; commun
-Daltonien ; daltonien ; commun
-Saturé ; sature ; commun
-Mode cave ; cave ; rare
+Sépia ; sepia ; rare
+Vision nocturne ; nocturne ; epique
+Daltonien ; daltonien ; rare
+Saturé ; sature ; rare
+Mode cave ; cave ; epique
 Commentateur ; commentateur ; Attention, derrière toi | T'es nul | ratio | a droite, Non l'autre droite ! | Il est où le skill ? | Abandonne, c'est mieux ; rare
 Relance gratuite ; relance ; rare
 X2 ; double ; epique
+
+# --- temps de session (la roue reste active plus longtemps) ---
++15 min ; temps ; 15 ; commun
++30 min ; temps ; 30 ; rare
++2 h ; temps ; 120 ; legendaire
+# --- petite remarque (une seule phrase de la voix) ---
+Petite remarque ; voix ; Attention, derrière toi | T'es nul | ratio | a droite, Non l'autre droite ! | Il est où le skill ? | Abandonne, c'est mieux ; commun

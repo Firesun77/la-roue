@@ -41,6 +41,8 @@ CACHE = DOSSIER / "cache"                 # son des vidéos, récupéré une seu
 
 SURPRISE_MIN = 3   # mode surprise : délai minimum entre deux roues (minutes)
 SURPRISE_MAX = 10  # mode surprise : délai maximum (minutes)
+# durée d'une session de mode surprise (0 = illimitée) ; les effets « temps » la prolongent
+SESSIONS = [("Illimitée", 0), ("30 min", 30), ("1 h", 60), ("1 h 30", 90), ("2 h", 120), ("3 h", 180)]
 VIDEO_MAX = 30     # une vidéo s'arrête toute seule au bout de ce temps (minutes)
 
 # Couleurs de la fenêtre
@@ -468,7 +470,7 @@ TYPES_LONGS = {
     "video":       (lambda v: video_on(v, True), video_off),
     "video_debut": (lambda v: video_on(v, False), video_off),
 }
-TYPES_COURTS = {"klaxon", "jumpscare", "message", "piege", "rien", "voix", "double", "relance", "combo"}
+TYPES_COURTS = {"klaxon", "jumpscare", "message", "piege", "rien", "voix", "double", "relance", "combo", "temps"}
 SPECIAUX = {"double", "relance", "combo"}   # relancent la roue : jamais tirés pendant un combo
 
 
@@ -530,6 +532,7 @@ EFFETS_PAR_DEFAUT = """\
 #                 vidéo 60 min ; klaxon, jumpscare, piège, voix : 2 fois ; message 2 fois plus long ;
 #                 daltonien : forcément SHINY
 #   relance       relance gratuite : la roue repart toute seule
+#   temps         ajoute du temps à la session en cours (valeur = minutes, ex. 15)
 #   combo         COMBO : la roue tourne 2 fois et les 2 effets se cumulent (jamais 2 filtres)
 #
 # RARETÉ (plus c'est rare, plus la part est petite sur la roue) :
@@ -667,7 +670,7 @@ def etoile(d, x, y, r, couleur):
 
 ORS = ["#f2b705", "#ffd54a", "#d99a00"]
 # seuls effets présents sur la roue en or : ceux pour qui un x2 change vraiment quelque chose
-X2_OK = {"klaxon", "jumpscare", "piege", "voix", "message", "video", "video_debut", "daltonien"}
+X2_OK = {"klaxon", "jumpscare", "piege", "voix", "message", "video", "video_debut", "daltonien", "temps"}
 
 
 def etiquette_x2(e):
@@ -676,7 +679,9 @@ def etiquette_x2(e):
     if t.startswith("video"):
         return f"{e['nom']} {VIDEO_MAX * 2} MIN"
     if t == "daltonien":
-        return f"{e['nom']} SHINY"          # sur la roue en or, le daltonien est forcément shiny
+        return f"{e['nom']} SHINY"
+    if t == "temps":
+        return f"{e['nom']} X2"          # sur la roue en or, le daltonien est forcément shiny
     return f"{e['nom']} X2"
 
 
@@ -827,7 +832,10 @@ class Appli:
         tk.Label(self.root, text="LA ROUE", bg=FOND, fg=CREME,
                  font=("Bahnschrift SemiBold", 30)).pack(pady=(14, 0))
         tk.Label(self.root, text="Ctrl+Alt+R : lancer    ·    Ctrl+Alt+S : tout annuler",
-                 bg=FOND, fg=DISCRET, font=("Bahnschrift", 10)).pack(pady=(0, 6))
+                 bg=FOND, fg=DISCRET, font=("Bahnschrift", 10)).pack(pady=(0, 2))
+        self.chrono = tk.Label(self.root, text="", bg=FOND, fg="#ffd54a", font=("Bahnschrift SemiBold", 13))
+        self.chrono.pack(pady=(0, 4))
+        self.fin_session = None
 
         t = self.ROUE
         self.canvas = tk.Canvas(self.root, width=t, height=t + 24, bg=FOND, highlightthickness=0)
@@ -865,15 +873,28 @@ class Appli:
             text="" if self.force.get().startswith("Aucun") else f"🎯 La roue tombera sur « {self.force.get()} »"))
 
         self.surprise = tk.BooleanVar(value=False)
-        tk.Checkbutton(self.root, text=f"Mode surprise (toutes les {SURPRISE_MIN} à {SURPRISE_MAX} min)",
-                       variable=self.surprise, command=self.programmer_surprise, bg=FOND, fg=CREME,
+        ligne_surprise = tk.Frame(self.root, bg=FOND)
+        ligne_surprise.pack(pady=(4, 2))
+        tk.Checkbutton(ligne_surprise, text=f"Mode surprise ({SURPRISE_MIN} à {SURPRISE_MAX} min)",
+                       variable=self.surprise, command=self.basculer_surprise, bg=FOND, fg=CREME,
                        selectcolor=FOND2, activebackground=FOND, activeforeground=OR,
-                       font=("Bahnschrift", 10, "bold"), cursor="hand2").pack(pady=(4, 2))
+                       font=("Bahnschrift", 10, "bold"), cursor="hand2").pack(side="left")
+        tk.Label(ligne_surprise, text="   Session :", bg=FOND, fg=CREME,
+                 font=("Bahnschrift", 10, "bold")).pack(side="left")
+        self.duree_session = tk.StringVar(value="1 h")
+        menu = tk.OptionMenu(ligne_surprise, self.duree_session, *[n for n, _ in SESSIONS])
+        menu.config(bg=FOND2, fg=CREME, activebackground="#272b36", activeforeground=CREME,
+                    highlightthickness=0, bd=0, relief="flat", font=("Bahnschrift", 10), cursor="hand2")
+        menu["menu"].config(bg=FOND2, fg=CREME, activebackground=OR, font=("Bahnschrift", 10))
+        menu.pack(side="left", padx=(4, 0))
         try:
-            if FICHIER_SURPRISE.read_text().strip() == "1":
+            morceaux = FICHIER_SURPRISE.read_text().split()
+            fin = float(morceaux[1]) if len(morceaux) > 1 else 0
+            if morceaux and morceaux[0] == "1" and (fin == 0 or fin > time.time()):
                 self.surprise.set(True)
-                self.root.after(500, self.programmer_surprise)
-        except OSError:
+                self.fin_session = fin or None          # on reprend la session là où elle en était
+                self.root.after(500, lambda: self.programmer_surprise())
+        except (OSError, ValueError):
             pass
         self.etat = tk.Label(self.root, text="", bg=FOND, fg=DISCRET, font=("Bahnschrift", 9),
                              wraplength=480)
@@ -1045,6 +1066,10 @@ class Appli:
                     self.etat.config(text=f"{info} - jusqu'à la prochaine roue")
                     if info.startswith("✨"):
                         self.resultat.config(text=f"➜ {e['nom']} ✨ SHINY ✨", fg="#ffd54a")
+                    elif typ == "daltonien":     # ex. « ➜ Daltonien (Tritanopie) · RARE ! »
+                        court = info.split(":")[0].strip()
+                        self.resultat.config(text=self.resultat.cget("text").replace(
+                            f"➜ {e['nom']}", f"➜ {e['nom']} ({court})", 1))
                 else:
                     self.etat.config(text="Actif jusqu'à la prochaine roue")
             elif typ == "klaxon":
@@ -1068,6 +1093,8 @@ class Appli:
                 self.mode_or = True
                 self.etat.config(text="✨ X2 : la roue passe en or !")
                 self.plus_tard(1800, self.lancer)
+            elif typ == "temps":
+                self.ajouter_temps(nombre(val, 15) * (2 if x2 else 1))
             elif typ == "relance":
                 self.etat.config(text="🔄 Relance gratuite !")
                 self.plus_tard(1500, self.lancer)
@@ -1145,6 +1172,7 @@ class Appli:
             else:
                 self.panique()
         verifier_videos()
+        self.surveiller_session()
         if self.surprise.get() and self.prochaine_surprise and time.time() >= self.prochaine_surprise:
             self.prochaine_surprise = None
             if self.en_cours:
@@ -1155,11 +1183,53 @@ class Appli:
                     self.programmer_surprise(discret=True)
         self.root.after(100, self.boucle)
 
-    def programmer_surprise(self, discret=False):
+    def basculer_surprise(self):
+        """Case cochée : nouvelle session de la durée choisie. Décochée : fin de la session."""
+        if self.surprise.get():
+            minutes = dict(SESSIONS).get(self.duree_session.get(), 0)
+            self.fin_session = time.time() + minutes * 60 if minutes else None
+        else:
+            self.fin_session = None
+            self.chrono.config(text="")
+        self.programmer_surprise()
+
+    def sauver_surprise(self):
         try:
-            FICHIER_SURPRISE.write_text("1" if self.surprise.get() else "0")
+            FICHIER_SURPRISE.write_text(f"{1 if self.surprise.get() else 0} {self.fin_session or 0}")
         except OSError:
             pass
+
+    def ajouter_temps(self, minutes):
+        if not (self.surprise.get() and self.fin_session):
+            self.etat.config(text="⏳ Pas de session limitée en cours : rien à ajouter")
+            return
+        self.fin_session += minutes * 60
+        self.sauver_surprise()
+        ajout = f"{minutes / 60:g} h" if minutes >= 60 else f"{minutes:g} min"
+        self.etat.config(text=f"⏳ +{ajout} de roue ! 😈")
+
+    def surveiller_session(self):
+        if not (self.surprise.get() and self.fin_session):
+            if self.chrono.cget("text"):
+                self.chrono.config(text="")
+            return
+        reste = self.fin_session - time.time()
+        if reste > 0:
+            h, r = divmod(int(reste), 3600)
+            self.chrono.config(text=f"⏳ Session : {h}:{r // 60:02d}:{r % 60:02d}" if h else f"⏳ Session : {r // 60:02d}:{r % 60:02d}")
+            return
+        # fin de la session : on arrête tout
+        self.surprise.set(False)
+        self.fin_session = None
+        self.prochaine_surprise = None
+        self.sauver_surprise()
+        self.panique(silencieux=True)
+        self.chrono.config(text="")
+        self.resultat.config(text="🏁 Session terminée !", fg="#ffd54a")
+        self.etat.config(text="Tous les effets sont annulés. Bien joué 👏")
+
+    def programmer_surprise(self, discret=False):
+        self.sauver_surprise()
         if self.surprise.get():
             self.prochaine_surprise = time.time() + random.uniform(SURPRISE_MIN, SURPRISE_MAX) * 60
             if not discret:
