@@ -17,7 +17,7 @@ BRANCHE = "main"
 DOSSIER = Path(__file__).parent
 
 # seuls ces fichiers sont mis à jour (lancer.bat et installer.bat restent tels quels)
-A_METTRE_A_JOUR = {"roue.py", "maj.py", "effets.txt", "requirements.txt", "LISEZMOI.md"}
+A_METTRE_A_JOUR = {"roue.py", "maj.py", "demarrer.py", "effets.txt", "requirements.txt", "LISEZMOI.md"}
 DOSSIERS_A_METTRE_A_JOUR = {"sons"}
 
 
