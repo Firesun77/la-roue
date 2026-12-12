@@ -1,0 +1,9 @@
+cache/
+voix/
+log-video.txt
+fenetre.txt
+hz-origine.txt
+version.txt
+AUTEUR
+__pycache__/
+*.lnk

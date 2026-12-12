@@ -1,0 +1,1115 @@
+"""La Roue - version PC (Windows).
+
+La roue est toujours visible dans sa fenêtre (pratique sur le 2e écran).
+Raccourcis (marchent même en jeu) :
+  Ctrl + Alt + R  -> lancer la roue
+  Ctrl + Alt + S  -> TOUCHE PANIQUE : annule tous les effets tout de suite
+
+Les effets se règlent dans effets.txt (relu à chaque tour de roue).
+
+Version « test sans risque » : aucun effet ne touche aux jeux. Pas de fenêtre posée
+par-dessus le jeu, pas de fausses touches clavier ni de clics simulés, rien n'est
+injecté dans un jeu. Uniquement des réglages Windows et des sons.
+"""
+
+import atexit
+import ctypes
+import ctypes.wintypes as wt
+import math
+import os
+import queue
+import random
+import re
+import shutil
+import subprocess
+import threading
+import time
+import tkinter as tk
+import winsound
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont, ImageTk
+
+DOSSIER = Path(__file__).parent
+SONS = DOSSIER / "sons"
+FICHIER_EFFETS = DOSSIER / "effets.txt"
+FICHIER_FENETRE = DOSSIER / "fenetre.txt"
+FICHIER_LOG = DOSSIER / "log-video.txt"   # journal des vidéos, pour comprendre un problème
+CACHE = DOSSIER / "cache"                 # son des vidéos, récupéré une seule fois puis lu en local
+
+SURPRISE_MIN = 3   # mode surprise : délai minimum entre deux roues (minutes)
+SURPRISE_MAX = 10  # mode surprise : délai maximum (minutes)
+VIDEO_MAX = 30     # une vidéo s'arrête toute seule au bout de ce temps (minutes)
+
+# Couleurs de la fenêtre
+FOND = "#111318"      # fond sobre, presque noir
+FOND2 = "#1c1f27"     # boutons secondaires
+OR = "#ff5a5f"        # couleur d'accent (corail)
+CREME = "#f2f3f7"     # texte clair
+SOMBRE = "#0b0c10"
+DISCRET = "#8a90a2"      # texte discret
+PARTS = ["#ff5a5f", "#ffb400", "#00c2a8", "#3a86ff", "#ff6fb5", "#8ac926", "#ff8c42", "#5c677d"]
+
+user32 = ctypes.windll.user32
+try:
+    ctypes.windll.winmm.timeBeginPeriod(1)  # minuteurs Windows précis à 1 ms : animation plus fluide
+    atexit.register(lambda: ctypes.windll.winmm.timeEndPeriod(1))
+except OSError:
+    pass
+
+
+def jouer_son(nom: str):
+    winsound.PlaySound(str(SONS / f"{nom}.wav"), winsound.SND_FILENAME | winsound.SND_ASYNC)
+
+
+def police(taille: int, gras=True):
+    try:
+        f = ImageFont.truetype("bahnschrift.ttf", taille)   # police moderne livrée avec Windows
+        try:
+            f.set_variation_by_name("Bold" if gras else "Regular")
+        except Exception:
+            pass
+        return f
+    except OSError:
+        pass
+    for nom in ("segoeuib.ttf", "arialbd.ttf"):
+        try:
+            return ImageFont.truetype(nom, taille)
+        except OSError:
+            pass
+    return ImageFont.load_default()
+
+
+# ====================================================================== EFFETS
+
+# ---- Couleurs : filtre d'accessibilité de Windows (API Loupe), tous les écrans ----
+MATRICE = ctypes.c_float * 25
+IDENTITE = [1,0,0,0,0, 0,1,0,0,0, 0,0,1,0,0, 0,0,0,1,0, 0,0,0,0,1]
+GRIS = [0.3,0.3,0.3,0,0, 0.59,0.59,0.59,0,0, 0.11,0.11,0.11,0,0, 0,0,0,1,0, 0,0,0,0,1]
+NEGATIF = [-1,0,0,0,0, 0,-1,0,0,0, 0,0,-1,0,0, 0,0,0,1,0, 1,1,1,0,1]
+
+try:
+    mag = ctypes.windll.magnification
+    MAG_OK = bool(mag.MagInitialize())
+except OSError:
+    MAG_OK = False
+
+
+def couleurs(matrice):
+    if not MAG_OK or not mag.MagSetFullscreenColorEffect(ctypes.byref(MATRICE(*matrice))):
+        raise RuntimeError("filtre de couleur indisponible")
+
+
+def matrice_ligne(r, g, b):
+    """Matrice 5x5 à partir des contributions de R, G et B (chaque argument = 3 valeurs de sortie)."""
+    return [*r, 0, 0, *g, 0, 0, *b, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1]
+
+
+def saturation(s_):
+    w = (0.3086, 0.6094, 0.082)
+    lignes = [[(1 - s_) * w[i] + (s_ if i == j else 0) for j in range(3)] for i in range(3)]
+    return matrice_ligne(*lignes)
+
+
+SEPIA = matrice_ligne((0.393, 0.349, 0.272), (0.769, 0.686, 0.534), (0.189, 0.168, 0.131))
+NOCTURNE = matrice_ligne((0.05, 0.38, 0.05), (0.09, 0.75, 0.09), (0.02, 0.14, 0.02))
+CAVE = matrice_ligne((0.28, 0, 0), (0, 0.28, 0), (0, 0, 0.28))
+DALTONIEN = matrice_ligne((0.625, 0.7, 0), (0.375, 0.3, 0.3), (0, 0, 0.7))
+SATURE = saturation(2.6)
+
+filtre_actuel = IDENTITE[:]
+
+
+def produit(a, b):
+    return [sum(a[i * 5 + k] * b[k * 5 + j] for k in range(5)) for i in range(5) for j in range(5)]
+
+
+def filtre_on(matrice):
+    """Ajoute un filtre ; s'il y en a déjà un (double peine), les deux se combinent."""
+    global filtre_actuel
+    filtre_actuel = produit(filtre_actuel, matrice)
+    couleurs(filtre_actuel)
+
+
+def filtre_off():
+    global filtre_actuel
+    filtre_actuel = IDENTITE[:]
+    couleurs(IDENTITE)
+
+
+# ---- Voix (voix neuronale Microsoft « Denise » via edge-tts, secours : voix Windows) ----
+VOIX = "fr-FR-DeniseNeural"        # autres : fr-FR-HenriNeural, fr-FR-RemyMultilingualNeural
+DOSSIER_VOIX = DOSSIER / "voix"     # chaque phrase n'est générée qu'une fois
+
+
+def voix_windows(phrase):
+    script = ("Add-Type -AssemblyName System.Speech;"
+              "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;"
+              "$v = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like 'fr*' } | Select-Object -First 1;"
+              "if ($v) { $s.SelectVoice($v.VoiceInfo.Name) };"
+              "$s.Rate = -1; $s.Volume = 100; $s.Speak($env:PHRASE_ROUE)")
+    subprocess.Popen(["powershell", "-NoProfile", "-Command", script],
+                     env={**os.environ, "PHRASE_ROUE": phrase},
+                     creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def _dire(phrase):
+    import hashlib
+    fichier = DOSSIER_VOIX / (hashlib.sha1(f"{VOIX}|{phrase}".encode()).hexdigest()[:16] + ".mp3")
+    try:
+        if not fichier.exists():
+            import asyncio
+            import edge_tts
+            DOSSIER_VOIX.mkdir(exist_ok=True)
+            tmp = fichier.with_suffix(".tmp")
+            asyncio.run(edge_tts.Communicate(phrase, VOIX).save(str(tmp)))
+            tmp.replace(fichier)
+        if not shutil.which("ffplay"):
+            raise RuntimeError("ffplay absent")
+        subprocess.Popen(["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", str(fichier)],
+                         creationflags=subprocess.CREATE_NO_WINDOW)
+    except Exception as err:
+        journal(f"voix neuronale indisponible ({err}), voix Windows utilisée")
+        voix_windows(phrase)
+
+
+def parler(phrases):
+    choix = [p_.strip() for p_ in (phrases or "").split("|") if p_.strip()] or ["Attention, derrière toi"]
+    phrase = random.choice(choix)
+    threading.Thread(target=_dire, args=(phrase,), daemon=True).start()
+    return phrase
+
+
+# ---- Commentateur : la voix parle au hasard jusqu'à la prochaine roue ---------
+stop_commentateur = threading.Event()
+
+
+def commentateur_on(phrases):
+    global stop_commentateur
+    stop_commentateur.set()
+    stop_commentateur = threading.Event()
+    arret = stop_commentateur
+
+    def boucle():
+        attente = 4                              # première remarque presque tout de suite
+        while not arret.wait(attente):
+            parler(phrases)
+            attente = random.uniform(60, 180)    # puis toutes les 1 à 3 minutes
+    threading.Thread(target=boucle, daemon=True).start()
+
+
+def commentateur_off():
+    stop_commentateur.set()
+
+
+# ---- Écran principal retourné (réglage d'affichage de Windows) ----------------
+class DEVMODE(ctypes.Structure):
+    _fields_ = [
+        ("dmDeviceName", wt.WCHAR * 32), ("dmSpecVersion", wt.WORD), ("dmDriverVersion", wt.WORD),
+        ("dmSize", wt.WORD), ("dmDriverExtra", wt.WORD), ("dmFields", wt.DWORD),
+        ("dmPositionX", wt.LONG), ("dmPositionY", wt.LONG),
+        ("dmDisplayOrientation", wt.DWORD), ("dmDisplayFixedOutput", wt.DWORD),
+        ("dmColor", ctypes.c_short), ("dmDuplex", ctypes.c_short), ("dmYResolution", ctypes.c_short),
+        ("dmTTOption", ctypes.c_short), ("dmCollate", ctypes.c_short), ("dmFormName", wt.WCHAR * 32),
+        ("dmLogPixels", wt.WORD), ("dmBitsPerPel", wt.DWORD), ("dmPelsWidth", wt.DWORD),
+        ("dmPelsHeight", wt.DWORD), ("dmDisplayFlags", wt.DWORD), ("dmDisplayFrequency", wt.DWORD),
+        ("dmICMMethod", wt.DWORD), ("dmICMIntent", wt.DWORD), ("dmMediaType", wt.DWORD),
+        ("dmDitherType", wt.DWORD), ("dmReserved1", wt.DWORD), ("dmReserved2", wt.DWORD),
+        ("dmPanningWidth", wt.DWORD), ("dmPanningHeight", wt.DWORD),
+    ]
+
+
+def orientation(valeur: int):
+    dm = DEVMODE()
+    dm.dmSize = ctypes.sizeof(DEVMODE)
+    if not user32.EnumDisplaySettingsW(None, -1, ctypes.byref(dm)):
+        return
+    if dm.dmDisplayOrientation == valeur:
+        return
+    dm.dmDisplayOrientation = valeur
+    dm.dmFields = 0x00000080  # DM_DISPLAYORIENTATION
+    user32.ChangeDisplaySettingsExW(None, ctypes.byref(dm), None, 0, None)
+
+
+# ---- Fréquence de l'écran principal (Hz) ---------------------------------------
+FICHIER_HZ = DOSSIER / "hz-origine.txt"   # fréquence d'origine, pour la remettre même après un plantage
+
+
+def mode_actuel():
+    dm = DEVMODE()
+    dm.dmSize = ctypes.sizeof(DEVMODE)
+    user32.EnumDisplaySettingsW(None, -1, ctypes.byref(dm))
+    return dm
+
+
+def frequences_dispo():
+    """Fréquences possibles à la résolution actuelle de l'écran principal."""
+    cur = mode_actuel()
+    res, i = set(), 0
+    dm = DEVMODE()
+    dm.dmSize = ctypes.sizeof(DEVMODE)
+    while user32.EnumDisplaySettingsW(None, i, ctypes.byref(dm)):
+        if (dm.dmPelsWidth, dm.dmPelsHeight) == (cur.dmPelsWidth, cur.dmPelsHeight) and dm.dmDisplayFrequency > 1:
+            res.add(dm.dmDisplayFrequency)
+        i += 1
+    return sorted(res)
+
+
+def regler_hz(hz):
+    dm = mode_actuel()
+    if dm.dmDisplayFrequency == hz:
+        return
+    dm.dmDisplayFrequency = hz
+    dm.dmFields = 0x00400000  # DM_DISPLAYFREQUENCY
+    user32.ChangeDisplaySettingsExW(None, ctypes.byref(dm), None, 0, None)
+
+
+def hz_on(valeur):
+    voulu = int(nombre(valeur, 60))
+    dispo = frequences_dispo()
+    plus_bas = [f for f in dispo if f <= voulu]
+    cible = max(plus_bas) if plus_bas else min(dispo)   # la plus proche en dessous, sinon la plus basse
+    if not FICHIER_HZ.exists():
+        FICHIER_HZ.write_text(str(mode_actuel().dmDisplayFrequency))
+    regler_hz(cible)
+    return cible
+
+
+def hz_off():
+    try:
+        origine = int(FICHIER_HZ.read_text())
+    except (OSError, ValueError):
+        return
+    regler_hz(origine)
+    FICHIER_HZ.unlink(missing_ok=True)
+
+
+# ---- Vidéos YouTube (son seulement, lues en direct sans téléchargement) ------
+# Plusieurs vidéos différentes peuvent jouer en même temps (VIDEOS_MAX).
+# Retomber sur une vidéo qui joue déjà la prolonge de VIDEO_MAX minutes au lieu de la doubler.
+VIDEOS_MAX = 3
+videos = {}            # lien -> {"proc": Popen, "fin": heure d'arrêt, "debut": heure de lancement}
+verrou = threading.Lock()
+generation = 0         # change à chaque "tout annuler" : les chargements en cours sont abandonnés
+
+
+def hms(sec):
+    sec = int(sec)
+    return f"{sec // 3600} h {sec % 3600 // 60:02d} min" if sec >= 3600 else f"{sec // 60} min {sec % 60:02d} s"
+
+
+def videos_actives():
+    with verrou:
+        return {l: v for l, v in videos.items() if v["proc"].poll() is None}
+
+
+def video_on(lien, hasard=True, minutes=None, volume=100):
+    minutes = minutes or VIDEO_MAX
+    with verrou:
+        v = videos.get(lien)
+        if v and v["proc"].poll() is None:
+            v["fin"] += minutes * 60
+            reste = v["fin"] - time.time()
+            evenements.put(("etat", f"📺 Cette vidéo joue déjà : prolongée, encore {hms(reste)} 😈"))
+            return
+    threading.Thread(target=_video_thread, args=(lien, hasard, generation, minutes, volume), daemon=True).start()
+
+
+def journal(texte):
+    try:
+        with FICHIER_LOG.open("a", encoding="utf-8") as f:
+            f.write(f"[{time.strftime('%H:%M:%S')}] {texte}\n")
+    except OSError:
+        pass
+
+
+def _video_thread(lien, hasard, gen, minutes=VIDEO_MAX, volume=100):
+    journal(f"--- vidéo demandée : {lien}")
+    CACHE.mkdir(exist_ok=True)
+    dernier = [0.0]
+
+    def progression(d):
+        # affiche l'avancement de la préparation (seulement la 1re fois pour chaque vidéo)
+        if d.get("status") == "downloading" and time.time() - dernier[0] > 1:
+            dernier[0] = time.time()
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            pc = f"{100 * d.get('downloaded_bytes', 0) / total:.0f} %" if total else ""
+            evenements.put(("etat", f"📥 Préparation de la vidéo (1re fois seulement) {pc}"))
+
+    try:
+        import yt_dlp
+        options = {
+            "format": "bestaudio[abr<=70]/bestaudio/best",   # qualité « voix » : fichier léger
+            "outtmpl": str(CACHE / "%(id)s.%(ext)s"),
+            "quiet": True, "noprogress": True, "noplaylist": True,
+            "progress_hooks": [progression],
+        }
+        evenements.put(("etat", "📺 Chargement de la vidéo…"))
+        with yt_dlp.YoutubeDL(options) as ydl:
+            info = ydl.extract_info(lien, download=True)   # ne retélécharge pas si déjà en cache
+            fichier = Path(ydl.prepare_filename(info))
+        journal(f"son prêt : {fichier.name} ({fichier.stat().st_size // 1_000_000} Mo), durée {info.get('duration')}")
+    except Exception as err:
+        journal(f"ERREUR yt-dlp : {err}")
+        evenements.put(("etat", f"📺 Vidéo illisible (YouTube) : {str(err)[:120]}"))
+        return
+    if gen != generation:
+        return
+    cmd = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "warning"]
+    if volume != 100:
+        cmd += ["-af", f"volume={volume / 100:.2f}"]   # volume propre à cette vidéo (vol=250 dans effets.txt)
+    duree = info.get("duration") or 0
+    debut = int(random.uniform(0, duree - 60)) if hasard and duree > 120 else 0
+    if debut:
+        cmd += ["-ss", str(debut)]
+    journal(f"ffplay lancé à {debut} s")
+    try:
+        log = FICHIER_LOG.open("a", encoding="utf-8")
+    except OSError:
+        log = subprocess.DEVNULL
+    with verrou:
+        # trop de vidéos en même temps : la plus ancienne laisse sa place
+        actives = sorted((v["debut"], l) for l, v in videos.items() if v["proc"].poll() is None)
+        while len(actives) >= VIDEOS_MAX:
+            _, vieux = actives.pop(0)
+            videos.pop(vieux)["proc"].terminate()
+        p = subprocess.Popen(cmd + [str(fichier)], creationflags=subprocess.CREATE_NO_WINDOW,
+                             stdout=subprocess.DEVNULL, stderr=log)
+        videos[lien] = {"proc": p, "fin": time.time() + minutes * 60, "debut": time.time()}
+    time.sleep(3)
+    if gen != generation:
+        return
+    if p.poll() is not None:
+        journal(f"ffplay s'est arrêté tout de suite (code {p.returncode})")
+        evenements.put(("etat", f"📺 Le lecteur s'est arrêté tout de suite (code {p.returncode}). "
+                                 "Détails dans log-video.txt"))
+    else:
+        journal("ffplay en lecture")
+        n = len(videos_actives())
+        evenements.put(("etat", f"▶ Lecture lancée à {hms(debut)} dans la vidéo (sur {hms(duree)})"
+                                 + (f" - {n} vidéos en même temps !" if n > 1 else " - si c'est silencieux, c'est normal 🤫")))
+
+
+def verifier_videos():
+    """Arrête les vidéos arrivées au bout de leur temps."""
+    with verrou:
+        for lien, v in list(videos.items()):
+            if v["proc"].poll() is not None:
+                videos.pop(lien)
+            elif time.time() >= v["fin"]:
+                v["proc"].terminate()
+                videos.pop(lien)
+
+
+def video_off():
+    global generation
+    with verrou:
+        generation += 1
+        for v in videos.values():
+            if v["proc"].poll() is None:
+                v["proc"].terminate()
+        videos.clear()
+
+
+# type -> (début(valeur), fin)   : restent jusqu'à la prochaine roue
+TYPES_LONGS = {
+    "gris":        (lambda v: filtre_on(GRIS), filtre_off),
+    "negatif":     (lambda v: filtre_on(NEGATIF), filtre_off),
+    "sepia":       (lambda v: filtre_on(SEPIA), filtre_off),
+    "nocturne":    (lambda v: filtre_on(NOCTURNE), filtre_off),
+    "cave":        (lambda v: filtre_on(CAVE), filtre_off),
+    "daltonien":   (lambda v: filtre_on(DALTONIEN), filtre_off),
+    "sature":      (lambda v: filtre_on(SATURE), filtre_off),
+    "retourne":    (lambda v: orientation(2), lambda: orientation(0)),
+    "hz":          (hz_on, hz_off),
+    "clics":       (lambda v: user32.SwapMouseButton(True), lambda: user32.SwapMouseButton(False)),
+    "commentateur": (commentateur_on, commentateur_off),
+    "video":       (lambda v: video_on(v, True), video_off),
+    "video_debut": (lambda v: video_on(v, False), video_off),
+}
+TYPES_COURTS = {"klaxon", "jumpscare", "message", "piege", "rien", "voix", "double", "relance", "combo"}
+SPECIAUX = {"double", "relance", "combo"}   # relancent la roue : jamais tirés pendant un combo
+
+
+FILTRES = {"gris", "negatif", "sepia", "nocturne", "cave", "daltonien", "sature"}
+
+
+def tout_annuler(garder_video=False, garder=()):
+    garder = set(garder)
+    if garder & FILTRES:
+        garder |= FILTRES            # les filtres se partagent le même réglage : on les garde tous
+    for typ, (_, fin) in TYPES_LONGS.items():
+        if (garder_video and typ.startswith("video")) or typ in garder:
+            continue
+        try:
+            fin()
+        except Exception:
+            pass
+    winsound.PlaySound(None, 0)
+
+
+atexit.register(tout_annuler)
+
+# ====================================================================== FICHIER D'EFFETS
+
+EFFETS_PAR_DEFAUT = """\
+# ============ LES EFFETS DE LA ROUE ============
+# Une ligne par effet :   Nom affiché ; type ; valeur ; rareté
+# (valeur et rareté sont facultatives)
+# Le fichier est relu à chaque tour de roue : modifie, enregistre, c'est pris en compte.
+# Mets un # devant une ligne pour la désactiver.
+#
+# Effets LONGS (restent jusqu'à la prochaine roue ou Ctrl+Alt+S) :
+#   gris          noir et blanc, tous les écrans
+#   negatif       couleurs inversées, tous les écrans
+#   sepia         vieux film
+#   nocturne      vision nocturne (tout en vert)
+#   cave          écran très assombri
+#   daltonien     rouge et vert se confondent
+#   sature        couleurs saturées à fond
+#   retourne      écran principal à l'envers
+#   clics         clic gauche et clic droit inversés
+#   hz            écran principal bridé en fréquence (valeur = Hz voulus, ex. 60 ;
+#                 si ton écran ne la propose pas, la plus proche en dessous est prise)
+#   commentateur  la voix lance une phrase toutes les 1 à 3 min (valeur = phrases séparées par | )
+#   video         son d'une vidéo YouTube, à un moment au hasard (valeur = le lien)
+#                 -> continue même si la roue est relancée (30 min, ou Ctrl+Alt+S)
+#                 -> 2 vidéos différentes se superposent (3 max) ; la même vidéo est prolongée de 30 min
+#   video_debut   pareil mais depuis le début (valeur = le lien)
+#                 son trop faible ? ajoute ; vol=250  (en %, 100 = normal, jusqu'à 600)
+#
+# Effets COURTS (une seule fois) :
+#   klaxon        un coup de klaxon
+#   jumpscare     cri + la fenêtre de la roue clignote (valeur = durée en secondes)
+#   message       le nom en géant dans la fenêtre de la roue (valeur = durée en secondes)
+#   piege         rien... puis BOUM à un moment au hasard (valeur = attente max en secondes)
+#   rien          sauvé !
+#   voix          Windows lit UNE phrase à voix haute (valeur = phrases séparées par | )
+#   double        X2 : la roue passe en OR, avec seulement les effets qui valent le coup en double :
+#                 vidéo 60 min ; klaxon, jumpscare, piège, voix : 2 fois ; message 2 fois plus long
+#   relance       relance gratuite : la roue repart toute seule
+#   combo         COMBO : la roue tourne 2 fois et les 2 effets se cumulent (jamais 2 filtres)
+#
+# RARETÉ (plus c'est rare, plus la part est petite sur la roue) :
+#   commun (par défaut)   vert     x16
+#   rare                  bleu     x8    ★ sur le contour
+#   epique                violet   x4    ★★
+#   legendaire            or       x2    ★★★
+#   mythique              rouge    x1    ★★★★   (le plus rare)
+
+Klaxon ; klaxon ; commun
+Sauvé ; rien ; commun
+Noir et blanc ; gris ; commun
+Négatif ; negatif ; rare
+Clics inversés ; clics ; rare
+Son piège ; piege ; 120 ; rare
+Jumpscare ; jumpscare ; 2 ; epique
+Retourné ; retourne ; legendaire
+# Vidéo piège ; video ; https://www.youtube.com/watch?v=COLLE_TON_LIEN ; epique
+"""
+
+
+def lire_effets():
+    if not FICHIER_EFFETS.exists():
+        FICHIER_EFFETS.write_text(EFFETS_PAR_DEFAUT, encoding="utf-8")
+    effets, erreurs = [], []
+    video_dispo = shutil.which("ffplay") is not None
+    for n, ligne in enumerate(FICHIER_EFFETS.read_text(encoding="utf-8-sig").splitlines(), 1):
+        ligne = ligne.strip()
+        if not ligne or ligne.startswith("#"):
+            continue
+        morceaux = [m.strip() for m in ligne.split(";")]
+        nom, typ = morceaux[0], (morceaux[1].lower() if len(morceaux) > 1 else "")
+        valeur, rarete, volume = "", "commun", 100
+        for m in morceaux[2:]:
+            cle = m.lower().translate(SANS_ACCENT).replace(" ", "")
+            vol = re.fullmatch(r"vol(?:ume)?=?(\d+)%?", cle)
+            if cle in RARETES:
+                rarete = cle
+            elif vol:
+                volume = max(10, min(600, int(vol.group(1))))
+            elif m:
+                valeur = m
+        if typ not in TYPES_LONGS and typ not in TYPES_COURTS:
+            erreurs.append(f"ligne {n} : type « {typ} » inconnu")
+            continue
+        if typ.startswith("video") and (not video_dispo or "youtu" not in valeur):
+            erreurs.append(f"ligne {n} : " + ("FFmpeg absent" if not video_dispo else "lien YouTube manquant"))
+            continue
+        effets.append({"nom": nom, "type": typ, "valeur": valeur, "rarete": rarete, "volume": volume})
+    return alterner(effets), erreurs
+
+
+def nombre(v, defaut):
+    try:
+        return max(0.0, float(v.replace(",", ".")))
+    except (ValueError, AttributeError):
+        return defaut
+
+
+RARETES = {  # nom -> (poids, étoiles, couleur, texte affiché)
+    "commun":     (16, 0, "#43b649", "COMMUN"),
+    "rare":       (8, 1, "#3b6fd4", "RARE"),
+    "epique":     (4, 2, "#8a4fd6", "ÉPIQUE"),
+    "legendaire": (2, 3, "#f2b705", "LÉGENDAIRE"),
+    "mythique":   (1, 4, "#e0393e", "MYTHIQUE"),     # la plus rare
+}
+# couleur des parts selon la rareté (plusieurs nuances pour distinguer deux parts voisines)
+COULEUR_RARETE = {r: v[2] for r, v in RARETES.items()}
+
+
+def couleurs_parts(effets):
+    return [COULEUR_RARETE[e["rarete"]] for e in effets]
+
+
+def alterner(effets):
+    """Range les effets pour que deux raretés identiques ne se touchent pas (quand c'est possible)."""
+    restants = {}
+    for e in effets:
+        restants.setdefault(e["rarete"], []).append(e)
+    res = []
+    while any(restants.values()):
+        possibles = [r for r, l in restants.items() if l and (not res or r != res[-1]["rarete"])]
+        if not possibles:
+            possibles = [r for r, l in restants.items() if l]
+        # la rareté qui a le plus d'effets restants passe en premier
+        r = max(possibles, key=lambda r: len(restants[r]))
+        res.append(restants[r].pop(0))
+    # évite que la dernière part ait la même couleur que la première
+    if len(res) > 2 and res[-1]["rarete"] == res[0]["rarete"]:
+        for i in range(1, len(res) - 1):
+            if res[i]["rarete"] != res[0]["rarete"] and res[i - 1]["rarete"] != res[-1]["rarete"] \
+                    and res[i + 1]["rarete"] != res[-1]["rarete"]:
+                res[i], res[-1] = res[-1], res[i]
+                break
+    return res
+
+
+SANS_ACCENT = str.maketrans("éèêëÉÈ", "eeeeee")
+
+
+def angles(effets):
+    """(début, étendue) en degrés de chaque part, proportionnels à la rareté."""
+    total = sum(RARETES[e["rarete"]][0] for e in effets)
+    res, a = [], 0.0
+    for e in effets:
+        ext = 360 * RARETES[e["rarete"]][0] / total
+        res.append((a, ext))
+        a += ext
+    return res
+
+
+# ====================================================================== DESSIN DE LA ROUE
+
+def clair(hexa):
+    r, g, b = (int(hexa[i:i + 2], 16) for i in (1, 3, 5))
+    return (r * 299 + g * 587 + b * 114) / 1000 > 150
+
+
+def etoile(d, x, y, r, couleur):
+    """Petite étincelle à 4 branches."""
+    i = r * 0.28
+    d.polygon([(x, y - r), (x + i, y - i), (x + r, y), (x + i, y + i),
+               (x, y + r), (x - i, y + i), (x - r, y), (x - i, y - i)], fill=couleur)
+
+
+ORS = ["#f2b705", "#ffd54a", "#d99a00"]
+# seuls effets présents sur la roue en or : ceux pour qui un x2 change vraiment quelque chose
+X2_OK = {"klaxon", "jumpscare", "piege", "voix", "message", "video", "video_debut"}
+
+
+def etiquette_x2(e):
+    """Nom adapté sur la roue en or : ce que le x2 change vraiment."""
+    t = e["type"]
+    if t.startswith("video"):
+        return f"{e['nom']} {VIDEO_MAX * 2} MIN"
+    return f"{e['nom']} X2"
+
+
+def dessiner_roue(effets, taille, dore=False):
+    """Image de la roue (lissée), sans la flèche. dore=True : roue en or de la double peine."""
+    k = 3
+    S = taille * k
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    c = S / 2
+    n = len(effets)
+    parts = angles(effets)
+    teintes = [ORS[i % 2 if len(effets) % 2 == 0 or i < len(effets) - 1 else 2] for i in range(len(effets))] \
+        if dore else couleurs_parts(effets)
+    # anneau extérieur sombre + fin liseré d'accent
+    d.ellipse((0, 0, S - 1, S - 1), fill=FOND2)
+    anneau = 22 * k
+    d.ellipse((anneau - 3 * k, anneau - 3 * k, S - anneau + 3 * k, S - anneau + 3 * k),
+              fill="#ffd54a" if dore else OR)
+    d.ellipse((anneau, anneau, S - anneau, S - anneau), fill=SOMBRE)
+    # parts
+    r_int = c - anneau - 2 * k
+    for i, (a0, ext) in enumerate(parts):
+        d.pieslice((c - r_int, c - r_int, c + r_int, c + r_int), a0, a0 + ext,
+                   fill=teintes[i])
+    # traits de séparation fins
+    for a0, _ in parts:
+        a = math.radians(a0)
+        d.line((c, c, c + math.cos(a) * r_int, c + math.sin(a) * r_int), fill=SOMBRE, width=3 * k)
+    # textes, le long des rayons
+    rr = r_int * 0.57
+    for i, e in enumerate(effets):
+        a0, ext = parts[i]
+        # la taille du texte s'adapte à la largeur de la part
+        largeur = 2 * rr * math.sin(math.radians(min(ext, 90) / 2))
+        coul = teintes[i]
+        encre = SOMBRE if clair(coul) else "white"
+        if dore:
+            # roue en or : le nom, et en dessous ce que change le x2
+            nom, suffixe = e["nom"].upper(), etiquette_x2(e)[len(e["nom"]) + 1:].upper()
+            taille_txt = int(max(9 * k, min(16 * k, largeur * 0.36)))
+        else:
+            nom, suffixe = e["nom"].upper(), ""
+            taille_txt = int(max(9 * k, min(17 * k, largeur * 0.5)))
+        f = police(taille_txt)
+        f2 = police(int(taille_txt * 0.8))
+        while f.getlength(nom) > r_int * 0.76 and len(nom) > 3:
+            nom = nom[:-2] + "…"
+        w = int(max(f.getlength(nom), f2.getlength(suffixe) if suffixe else 0)) + 8
+        h = int(taille_txt * (2.4 if suffixe else 1.5))
+        couche = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        cd = ImageDraw.Draw(couche)
+        y_nom = h * (0.32 if suffixe else 0.5)
+        if encre == "white":
+            cd.text((4 + k, y_nom + k), nom, font=f, anchor="lm", fill=(0, 0, 0, 90))
+        cd.text((4, y_nom), nom, font=f, anchor="lm", fill=encre)
+        if suffixe:
+            cd.text((4, h * 0.76), suffixe, font=f2, anchor="lm", fill="#8a1c00")
+        a = a0 + ext / 2
+        couche = couche.rotate(-a, expand=True, resample=Image.BICUBIC)
+        x = c + math.cos(math.radians(a)) * rr - couche.width / 2
+        y = c + math.sin(math.radians(a)) * rr - couche.height / 2
+        img.alpha_composite(couche, (int(x), int(y)))
+    # décorations du contour : graduations fines, points aux séparations, étoiles de rareté
+    rm = c - anneau / 2 - 1.5 * k
+    for j in range(72):
+        a = math.radians(j * 5)
+        r1, r2 = rm - 2.5 * k, rm + 2.5 * k
+        d.line((c + math.cos(a) * r1, c + math.sin(a) * r1, c + math.cos(a) * r2, c + math.sin(a) * r2),
+               fill="#3a3f4d", width=int(1.5 * k))
+    for i, (a0, ext) in enumerate(parts):
+        a = math.radians(a0)
+        x, y = c + math.cos(a) * rm, c + math.sin(a) * rm
+        d.ellipse((x - 3.2 * k, y - 3.2 * k, x + 3.2 * k, y + 3.2 * k), fill=CREME)
+        _, nb, coul, _ = RARETES[effets[i]["rarete"]]
+        ecart = 4.0
+        for s_ in range(nb):
+            a = math.radians(a0 + ext / 2 + (s_ - (nb - 1) / 2) * ecart)
+            etoile(d, c + math.cos(a) * rm, c + math.sin(a) * rm, 5.5 * k, coul)
+    # moyeu
+    for r, coul in ((40 * k, SOMBRE), (36 * k, FOND2), (24 * k, "#f2b705" if dore else OR)):
+        d.ellipse((c - r, c - r, c + r, c + r), fill=coul)
+    etoile(d, c, c, 13 * k, "white")
+    return img.resize((taille, taille), Image.LANCZOS)
+
+
+def dessiner_fleche():
+    k = 3
+    w, h = 44 * k, 60 * k
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    r = w / 2 - 3 * k
+    cx, cy = w / 2, r + 3 * k
+    # ombre
+    d.ellipse((cx - r + 2 * k, cy - r + 4 * k, cx + r + 2 * k, cy + r + 4 * k), fill=(0, 0, 0, 90))
+    # épingle : rond + pointe
+    d.polygon([(cx - r * 0.72, cy + r * 0.62), (cx + r * 0.72, cy + r * 0.62), (cx, h - 3 * k)], fill=CREME)
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=CREME)
+    d.polygon([(cx - r * 0.55, cy + r * 0.62), (cx + r * 0.55, cy + r * 0.62), (cx, h - 9 * k)], fill=OR)
+    d.ellipse((cx - r + 4 * k, cy - r + 4 * k, cx + r - 4 * k, cy + r - 4 * k), fill=OR)
+    d.ellipse((cx - 5 * k, cy - 5 * k, cx + 5 * k, cy + 5 * k), fill="white")
+    return img.resize((w // k, h // k), Image.LANCZOS)
+
+
+# ====================================================================== RACCOURCIS
+
+evenements = queue.Queue()
+
+
+def ecouter_raccourcis():
+    MOD = 0x0001 | 0x0002 | 0x4000  # Alt + Ctrl + pas de répétition
+    user32.RegisterHotKey(None, 1, MOD, ord("R"))
+    user32.RegisterHotKey(None, 2, MOD, ord("S"))
+    msg = wt.MSG()
+    while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
+        if msg.message == 0x0312:  # WM_HOTKEY
+            evenements.put("roue" if msg.wParam == 1 else "panique")
+
+
+# ====================================================================== INTERFACE
+
+class Appli:
+    ROUE = 470
+
+    def __init__(self):
+        # si le programme avait été coupé brutalement : on remet tout d'aplomb
+        tout_annuler()
+        try:
+            journal(f"écran principal : {mode_actuel().dmPelsWidth}x{mode_actuel().dmPelsHeight}, "
+                    f"{mode_actuel().dmDisplayFrequency} Hz ; fréquences possibles : {frequences_dispo()}")
+        except Exception:
+            pass
+        subprocess.run(["taskkill", "/f", "/im", "ffplay.exe"], capture_output=True,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+        self.root = tk.Tk()
+        self.root.title("La Roue")
+        self.root.configure(bg=FOND)
+        self.root.resizable(False, False)
+        try:
+            self.root.geometry(FICHIER_FENETRE.read_text().strip())
+        except (OSError, tk.TclError):
+            pass
+        self.en_cours = False
+        self.minuteurs = []
+        self.prochaine_surprise = None
+        self.angle = 0.0
+
+        tk.Label(self.root, text="LA ROUE", bg=FOND, fg=CREME,
+                 font=("Bahnschrift SemiBold", 30)).pack(pady=(14, 0))
+        tk.Label(self.root, text="Ctrl+Alt+R : lancer    ·    Ctrl+Alt+S : tout annuler",
+                 bg=FOND, fg=DISCRET, font=("Bahnschrift", 10)).pack(pady=(0, 6))
+
+        t = self.ROUE
+        self.canvas = tk.Canvas(self.root, width=t, height=t + 24, bg=FOND, highlightthickness=0)
+        self.canvas.pack(padx=24)
+        self.img_roue = None
+        self.id_roue = self.canvas.create_image(t / 2, t / 2 + 24)
+        self.img_fleche = ImageTk.PhotoImage(dessiner_fleche())
+        self.canvas.create_image(t / 2, 32, image=self.img_fleche)
+        self.id_flash = None
+
+        self.resultat = tk.Label(self.root, text="Prête à tourner", bg=FOND, fg=CREME,
+                                 font=("Bahnschrift SemiBold", 20))
+        self.resultat.pack(pady=(10, 8))
+
+        barre = tk.Frame(self.root, bg=FOND)
+        barre.pack(pady=(0, 6))
+        self.bouton(barre, "LANCER", self.lancer, gros=True).pack(side="left", padx=6)
+        self.bouton(barre, "Tout annuler", self.panique).pack(side="left", padx=6)
+
+        # MODE TEST caché (Ctrl + Maj + F12 dans la fenêtre) : bouton Effets + forcer le résultat
+        self.panneau_test = tk.Frame(self.root, bg=FOND)
+        ligne_force = tk.Frame(self.panneau_test, bg=FOND)
+        ligne_force.pack(side="left")
+        self.bouton(self.panneau_test, "Effets", self.ouvrir_effets).pack(side="left", padx=(10, 0))
+        tk.Label(ligne_force, text="Forcer l'effet :", bg=FOND, fg=CREME,
+                 font=("Bahnschrift", 10, "bold")).pack(side="left", padx=(0, 6))
+        self.force = tk.StringVar(value="Aucun (hasard)")
+        self.menu_force = tk.OptionMenu(ligne_force, self.force, "Aucun (hasard)")
+        self.menu_force.config(bg=FOND2, fg=CREME, activebackground="#272b36", activeforeground=CREME,
+                               highlightthickness=0, bd=0, relief="flat", font=("Bahnschrift", 10),
+                               width=22, cursor="hand2")
+        self.menu_force["menu"].config(bg=FOND2, fg=CREME, activebackground=OR, font=("Bahnschrift", 10))
+        self.menu_force.pack(side="left")
+        self.force.trace_add("write", lambda *_: self.etat.config(
+            text="" if self.force.get().startswith("Aucun") else f"🎯 La roue tombera sur « {self.force.get()} »"))
+
+        self.surprise = tk.BooleanVar(value=False)
+        tk.Checkbutton(self.root, text=f"Mode surprise (toutes les {SURPRISE_MIN} à {SURPRISE_MAX} min)",
+                       variable=self.surprise, command=self.programmer_surprise, bg=FOND, fg=CREME,
+                       selectcolor=FOND2, activebackground=FOND, activeforeground=OR,
+                       font=("Bahnschrift", 10, "bold"), cursor="hand2").pack(pady=(4, 2))
+        self.etat = tk.Label(self.root, text="", bg=FOND, fg=DISCRET, font=("Bahnschrift", 9),
+                             wraplength=480)
+        self.etat.pack(pady=(0, 12))
+        self.root.bind("<Control-Shift-F12>", lambda e: self.basculer_mode_test())
+
+        self.effets, erreurs = lire_effets()
+        if erreurs:
+            self.etat.config(text="effets.txt : " + " / ".join(erreurs[:3]))
+        self.preparer_roue()
+
+        self.root.protocol("WM_DELETE_WINDOW", self.fermer)
+        threading.Thread(target=ecouter_raccourcis, daemon=True).start()
+        self.root.after(100, self.boucle)
+        self.root.after(1500, self.surveiller_fichier)
+
+    def bouton(self, parent, texte, action, gros=False):
+        b = tk.Label(parent, text=texte, cursor="hand2",
+                     bg=OR if gros else FOND2, fg="white" if gros else CREME,
+                     font=("Bahnschrift SemiBold", 15) if gros else ("Bahnschrift", 11, "bold"),
+                     padx=26 if gros else 16, pady=9 if gros else 11)
+        b.bind("<Button-1>", lambda e: action())
+        b.bind("<Enter>", lambda e: b.config(bg="#ff7a7e" if gros else "#272b36"))
+        b.bind("<Leave>", lambda e: b.config(bg=OR if gros else FOND2))
+        return b
+
+    # ---------------------------------------------------------------- roue
+    def remplir_menu_force(self):
+        menu = self.menu_force["menu"]
+        menu.delete(0, "end")
+        noms = ["Aucun (hasard)"] + [e["nom"] for e in self.effets]
+        for nom in noms:
+            menu.add_command(label=nom, command=lambda n=nom: self.force.set(n))
+        if self.force.get() not in noms:
+            self.force.set("Aucun (hasard)")
+
+    def preparer_roue(self, dore=False):
+        if not dore:
+            self.remplir_menu_force()
+        self.roue_doree = dore
+        roue = dessiner_roue(self.effets_or if dore else self.effets, self.ROUE, dore)
+        self.base = Image.new("RGB", roue.size, FOND)   # image opaque : rotation et affichage plus rapides
+        self.base.paste(roue, (0, 0), roue)
+        if self.img_roue is None:
+            self.img_roue = ImageTk.PhotoImage(self.base)  # une seule image Tk, réutilisée à chaque frame
+            self.canvas.itemconfig(self.id_roue, image=self.img_roue)
+        self.afficher()
+
+    def afficher(self, rapide=False):
+        img = self.base.rotate(self.angle, resample=Image.BILINEAR if rapide else Image.BICUBIC,
+                               fillcolor=FOND)
+        self.img_roue.paste(img)
+
+    def surveiller_fichier(self):
+        """Redessine la roue dès que effets.txt est enregistré."""
+        try:
+            m = FICHIER_EFFETS.stat().st_mtime
+            if getattr(self, "mtime", None) not in (None, m) and not self.en_cours:
+                self.effets, erreurs = lire_effets()
+                if len(self.effets) >= 2:
+                    self.preparer_roue()
+                self.etat.config(text="effets.txt : " + " / ".join(erreurs[:3]) if erreurs
+                                 else "Effets mis à jour ✔")
+            self.mtime = m
+        except OSError:
+            pass
+        self.root.after(1500, self.surveiller_fichier)
+
+    def lancer(self):
+        if self.en_cours:
+            return
+        effets, erreurs = lire_effets()
+        if len(effets) < 2:
+            self.etat.config(text="Il faut au moins 2 effets valides dans effets.txt.")
+            return
+        dore = getattr(self, "mode_or", False)
+        combo = getattr(self, "combo_restant", 0) > 0
+        if combo:
+            self.combo_restant -= 1      # combo : on garde l'effet déjà tombé
+        elif not dore:
+            # les effets x2 survivent à une roue de plus
+            survie = getattr(self, "survie", {})
+            garder = {t for t, n in survie.items() if n > 0}
+            self.survie = {t: n - 1 for t, n in survie.items() if n > 1}
+            self.panique(silencieux=True, garder_video=True, garder=garder)
+        if effets != self.effets:
+            self.effets = effets
+            if not dore:
+                self.preparer_roue()
+        if dore:
+            # roue en or : tous les effets sauf double peine / relance, en version x2
+            self.effets_or = [e for e in effets if e["type"] in X2_OK] or [{"nom": "Sauvé", "type": "rien",
+                                                                             "valeur": "", "rarete": "commun"}]
+            self.preparer_roue(dore=True)
+        elif getattr(self, "roue_doree", False):
+            self.preparer_roue()
+        liste = self.effets_or if dore else effets
+        self.en_cours = True
+        self.etat.config(text="effets.txt : " + " / ".join(erreurs[:3]) if erreurs else "")
+        self.resultat.config(text="✨ ROUE EN OR : tout est x2 ✨" if dore else
+                             (f"🔗 COMBO {3 - self.combo_restant - 1}/2…" if combo else "La roue tourne…"),
+                             fg="#ffd54a" if dore else CREME)
+        n = len(liste)
+        poids = [RARETES[e["rarete"]][0] for e in liste]
+        if combo:
+            # pas d'effet spécial, pas deux fois le même, et jamais deux filtres de couleur
+            deja = getattr(self, "combo_tires", [])
+            poids = [0 if e["type"] in SPECIAUX or e["nom"] in [d["nom"] for d in deja]
+                     or (e["type"] in FILTRES and any(d["type"] in FILTRES for d in deja)) else w
+                     for e, w in zip(liste, poids)]
+            if not any(poids):
+                poids = [1 if e["type"] not in SPECIAUX else 0 for e in liste] or [1] * n
+        self.choix = random.choices(range(n), weights=poids)[0]
+        forces = [i for i, e in enumerate(liste) if e["nom"] == self.force.get()]
+        if forces and not dore and not combo:
+            self.choix = forces[0]  # mode test : effet forcé
+        a0, ext = angles(liste)[self.choix]
+        cible = a0 + ext * (0.5 + random.uniform(-0.35, 0.35)) - 270
+        self.depart = self.angle
+        self.total = (cible - self.depart) % 360 + 360 * (7 if dore else 5)
+        self.t0 = time.time()
+        self.duree = 4.6 if dore else 3.75
+        jouer_son("roue")
+        self.animer()
+
+    def animer(self):
+        debut_frame = time.perf_counter()
+        p = min(1.0, (time.time() - self.t0) / self.duree)
+        self.angle = (self.depart + self.total * (1 - (1 - p) ** 3)) % 360
+        self.afficher(rapide=p < 1)
+        if p < 1:
+            # vise ~120 images/s : on n'attend que le temps restant après le dessin
+            ecoule = (time.perf_counter() - debut_frame) * 1000
+            self.root.after(max(1, int(8 - ecoule)), self.animer)
+        else:
+            if getattr(self, "mode_or", False):
+                e = self.effets_or[self.choix]
+                self.resultat.config(text=f"➜ {etiquette_x2(e)} !", fg="#ffd54a")
+            else:
+                e = self.effets[self.choix]
+                _, _, coul, texte = RARETES[e["rarete"]]
+                self.resultat.config(text=f"➜ {e['nom']}" + ("" if e["rarete"] == "commun" else f"  ·  {texte} !"),
+                                     fg=coul)
+            self.root.after(600, self.appliquer)
+
+    def appliquer(self):
+        self.en_cours = False
+        x2 = getattr(self, "mode_or", False)
+        self.mode_or = False
+        e = (self.effets_or if x2 else self.effets)[self.choix]
+        typ, val = e["type"], e["valeur"]
+        try:
+            if typ.startswith("video"):
+                video_on(val, typ == "video", VIDEO_MAX * (2 if x2 else 1), e.get("volume", 100))
+                if x2:
+                    self.etat.config(text=f"📺 Vidéo x2 : {VIDEO_MAX * 2} minutes !")
+            elif typ in TYPES_LONGS:
+                TYPES_LONGS[typ][0](val)
+                if x2:
+                    self.survie = {**getattr(self, "survie", {}), typ: 1}
+                    self.etat.config(text="✨ x2 : l'effet dure pendant 2 roues !")
+                else:
+                    self.etat.config(text="Actif jusqu'à la prochaine roue")
+            elif typ == "klaxon":
+                jouer_son("klaxon")
+                if x2:
+                    self.plus_tard(1900, lambda: jouer_son("klaxon"))
+            elif typ == "jumpscare":
+                jouer_son("cri")
+                self.flash("BOUH !", nombre(val, 2))
+                if x2:  # le 2e arrive quand on ne s'y attend plus
+                    self.plus_tard(random.uniform(8, 25) * 1000,
+                                   lambda: (jouer_son("cri"), self.flash("ENCORE !", nombre(val, 2))))
+            elif typ == "message":
+                self.flash(e["nom"] + (" X2" if x2 else ""), nombre(val, 3) * (2 if x2 else 1))
+            elif typ == "voix":
+                phrase = parler(val)
+                self.etat.config(text=f"🗣 « {phrase} »")
+                if x2:
+                    self.plus_tard(4500, lambda: self.etat.config(text=f"🗣 « {parler(val)} »"))
+            elif typ == "double":
+                self.mode_or = True
+                self.etat.config(text="✨ X2 : la roue passe en or !")
+                self.plus_tard(1800, self.lancer)
+            elif typ == "relance":
+                self.etat.config(text="🔄 Relance gratuite !")
+                self.plus_tard(1500, self.lancer)
+            elif typ == "combo":
+                self.combo_restant = 2
+                self.combo_tires = []
+                self.etat.config(text="🔗 COMBO : deux effets d'un coup !")
+                self.plus_tard(1600, self.lancer)
+            elif typ == "piege":
+                self.etat.config(text="… 🤫")
+                attente = max(3.0, nombre(val, 120))
+                for _ in range(2 if x2 else 1):
+                    self.plus_tard(random.uniform(2, attente) * 1000,
+                                   lambda: (jouer_son("cri"), self.flash("BOUM", 1.2)))
+        except Exception as err:
+            self.etat.config(text=f"{e['nom']} indisponible : {err}")
+        if getattr(self, "combo_restant", 0) > 0 and typ != "combo":
+            self.combo_tires = getattr(self, "combo_tires", []) + [e]
+            self.plus_tard(1500, self.lancer)   # 2e effet du combo
+        elif self.surprise.get() and typ not in SPECIAUX:
+            self.programmer_surprise()
+
+    def flash(self, texte, secondes):
+        """Grand texte clignotant DANS la fenêtre de la roue (jamais par-dessus le jeu)."""
+        self.cacher_flash()
+        t = self.ROUE
+        coul = random.choice(["#000000", OR, "#ffb400"])
+        self.id_flash = [
+            self.canvas.create_rectangle(0, 0, t, t + 24, fill=coul, outline=""),
+            self.canvas.create_text(t / 2, t / 2 + 12, text=texte, width=t - 30, justify="center",
+                                    fill=SOMBRE if coul == "#ffb400" else "white", font=("Bahnschrift SemiBold", 52)),
+        ]
+        self.plus_tard(max(0.3, secondes) * 1000, self.cacher_flash)
+
+    def cacher_flash(self):
+        if self.id_flash:
+            for i in self.id_flash:
+                self.canvas.delete(i)
+            self.id_flash = None
+
+    # ---------------------------------------------------------------- divers
+    def plus_tard(self, ms, f):
+        self.minuteurs.append(self.root.after(int(ms), f))
+
+    def basculer_mode_test(self):
+        if self.panneau_test.winfo_ismapped():
+            self.panneau_test.pack_forget()
+            self.force.set("Aucun (hasard)")      # rien ne reste forcé une fois le mode test caché
+            self.etat.config(text="")
+        else:
+            self.panneau_test.pack(pady=(2, 4), before=self.etat)
+            self.etat.config(text="🔧 Mode test (Ctrl+Maj+F12 pour cacher)")
+
+    def tester_son(self):
+        """Joue le klaxon avec ffplay, le même lecteur que les vidéos."""
+        if not shutil.which("ffplay"):
+            self.etat.config(text="🔇 ffplay introuvable : FFmpeg n'est pas installé ou pas encore détecté.")
+            return
+        subprocess.Popen(["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", str(SONS / "klaxon.wav")],
+                         creationflags=subprocess.CREATE_NO_WINDOW)
+        self.etat.config(text="🔊 Tu entends un klaxon ? Alors le son des vidéos marche : "
+                              "tu es juste tombé sur un passage silencieux.")
+
+    def ouvrir_effets(self):
+        lire_effets()
+        os.startfile(FICHIER_EFFETS)
+
+    def boucle(self):
+        while not evenements.empty():
+            ev = evenements.get()
+            if isinstance(ev, tuple):
+                self.etat.config(text=ev[1])
+            elif ev == "roue":
+                self.lancer()
+            else:
+                self.panique()
+        verifier_videos()
+        if self.surprise.get() and self.prochaine_surprise and time.time() >= self.prochaine_surprise:
+            self.prochaine_surprise = None
+            self.lancer()
+        self.root.after(100, self.boucle)
+
+    def programmer_surprise(self):
+        if self.surprise.get():
+            self.prochaine_surprise = time.time() + random.uniform(SURPRISE_MIN, SURPRISE_MAX) * 60
+            self.etat.config(text="Mode surprise activé… 👀")
+        else:
+            self.prochaine_surprise = None
+            self.etat.config(text="Mode surprise coupé.")
+
+    def panique(self, silencieux=False, garder_video=False, garder=()):
+        if not silencieux:
+            self.mode_or = False
+            self.survie = {}
+            self.combo_restant = 0
+        for m in self.minuteurs:
+            self.root.after_cancel(m)
+        self.minuteurs = []
+        self.cacher_flash()
+        tout_annuler(garder_video, garder)
+        if not silencieux:
+            self.resultat.config(text="Tout est annulé", fg=CREME)
+            self.etat.config(text="")
+
+    def fermer(self):
+        try:
+            FICHIER_FENETRE.write_text(f"+{self.root.winfo_x()}+{self.root.winfo_y()}")
+        except OSError:
+            pass
+        self.panique(silencieux=True)
+        self.root.destroy()
+
+
+if __name__ == "__main__":
+    Appli().root.mainloop()

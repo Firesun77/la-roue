@@ -1,0 +1,58 @@
+# ============ LES EFFETS DE LA ROUE ============
+# Une ligne par effet :   Nom affiché ; type ; valeur ; rareté
+# (valeur et rareté sont facultatives)
+# Le fichier est relu à chaque tour de roue : modifie, enregistre, c'est pris en compte.
+# Mets un # devant une ligne pour la désactiver.
+#
+# Effets LONGS (restent jusqu'à la prochaine roue ou Ctrl+Alt+S) :
+#   gris          noir et blanc, tous les écrans
+#   negatif       couleurs inversées, tous les écrans
+#   sepia         vieux film
+#   nocturne      vision nocturne (tout en vert)
+#   cave          écran très assombri
+#   daltonien     rouge et vert se confondent
+#   sature        couleurs saturées à fond
+#   retourne      écran principal à l'envers
+#   clics         clic gauche et clic droit inversés
+#   hz            écran principal bridé en fréquence (valeur = Hz voulus, ex. 60 ;
+#                 si ton écran ne la propose pas, la plus proche en dessous est prise)
+#   commentateur  la voix lance une phrase toutes les 1 à 3 min (valeur = phrases séparées par | )
+#   video         son d'une vidéo YouTube, à un moment au hasard (valeur = le lien)
+#   video_debut   pareil mais depuis le début (valeur = le lien)
+#                 son trop faible ? ajoute ; vol=250  (en %, 100 = normal, jusqu'à 600)
+#
+# Effets COURTS (une seule fois) :
+#   klaxon        un coup de klaxon
+#   jumpscare     cri + la fenêtre de la roue clignote (valeur = durée en secondes)
+#   message       le nom en géant dans la fenêtre de la roue (valeur = durée en secondes)
+#   piege         rien... puis BOUM à un moment au hasard (valeur = attente max en secondes)
+#   rien          sauvé !
+#   voix          Windows lit UNE phrase à voix haute (valeur = phrases séparées par | )
+#   double        X2 : la roue passe en OR, avec seulement les effets qui valent le coup en double :
+#                 vidéo 60 min ; klaxon, jumpscare, piège, voix : 2 fois ; message 2 fois plus long
+#   relance       relance gratuite : la roue repart toute seule
+#
+# RARETÉ (plus c'est rare, plus la part est petite sur la roue) :
+#   commun (par défaut)   vert     x16
+#   rare                  bleu     x8    ★ sur le contour
+#   epique                violet   x4    ★★
+#   legendaire            or       x2    ★★★
+#   mythique              rouge    x1    ★★★★   (le plus rare)
+
+Noir et blanc ; gris ; commun
+Négatif ; negatif ; rare
+Clics inversés ; clics ; legendaire
+Retourné ; retourne ; mythique
+Bigard ; video ; https://www.youtube.com/watch?v=n_wWFUx13YE ; rare
+jackson ; video ; https://www.youtube.com/watch?v=-e7w7vMZ6cQ ; rare
+Explique ; video ; https://www.youtube.com/watch?v=Pexotm3opII ; vol=250 ; commun
+mais c'etait sur enfaite ! ; video ; https://www.youtube.com/watch?v=zexeTY3347Y ; commun
+# --- nouveaux effets ---
+Sépia ; sepia ; commun
+Vision nocturne ; nocturne ; commun
+Daltonien ; daltonien ; commun
+Saturé ; sature ; commun
+Mode cave ; cave ; epique
+Commentateur ; commentateur ; Attention, derrière toi | T'es nul | ratio | a droite, Non l'autre droite ! | Il est où le skill ? | Abandonne, c'est mieux ; rare
+Relance gratuite ; relance ; rare
+X2 ; double ; epique
