@@ -471,7 +471,7 @@ TYPES_LONGS = {
     "video_debut": (lambda v: video_on(v, False), video_off),
 }
 TYPES_COURTS = {"klaxon", "jumpscare", "message", "piege", "rien", "voix", "double", "relance", "combo", "temps",
-                "rafale"}
+                "rafale", "poison"}
 SPECIAUX = {"double", "relance", "combo"}   # relancent la roue : jamais tirés pendant un combo
 
 
@@ -535,6 +535,7 @@ EFFETS_PAR_DEFAUT = """\
 #   relance       relance gratuite : la roue repart toute seule
 #   temps         ajoute du temps à la session en cours (valeur = minutes, ex. 15)
 #   rafale        plusieurs mini effets à la suite, 20 à 40 s chacun
+#   poison        CHOIX DU POISON : 2 effets (surtout petits) proposés, 10 s pour cliquer, sinon le pire
 #
 # VERSION MINI : ajoute « duree=30 » à un effet long pour qu'il s'arrête tout seul après 30 s
 #   ex.  Flash noir et blanc ; gris ; duree=30 ; commun
@@ -1112,6 +1113,8 @@ class Appli:
                 self.plus_tard(1800, self.lancer)
             elif typ == "rafale":
                 self.rafale()
+            elif typ == "poison":
+                self.choix_du_poison()
             elif typ == "temps":
                 self.ajouter_temps(nombre(val, 15) * (2 if x2 else 1))
             elif typ == "relance":
@@ -1135,6 +1138,71 @@ class Appli:
             self.plus_tard(1500, self.lancer)   # 2e effet du combo
         elif self.surprise.get() and typ not in SPECIAUX:
             self.programmer_surprise(discret=True)
+
+    # ---------------------------------------------------------------- choix du poison
+    POIDS_POISON = {"commun": 16, "rare": 8, "epique": 2, "legendaire": 0.5, "mythique": 0}  # surtout des petits
+    ORDRE = ["commun", "rare", "epique", "legendaire", "mythique"]
+
+    def choix_du_poison(self, secondes=10):
+        """2 effets proposés : on clique sur celui qu'on préfère subir, sinon le pire tombe."""
+        exclus = SPECIAUX | {"poison", "rafale"}
+        candidats = [e for e in self.effets if e["type"] not in exclus]
+        poids = [self.POIDS_POISON.get(e["rarete"], 0) for e in candidats]
+        if sum(1 for w in poids if w) < 2:
+            return
+        a = random.choices(candidats, weights=poids)[0]
+        reste = [(e, w) for e, w in zip(candidats, poids) if e is not a and w]
+        b = random.choices([e for e, _ in reste], weights=[w for _, w in reste])[0]
+        self.poison = (a, b)
+        t = self.ROUE
+        c = self.canvas
+        self.id_poison = [c.create_rectangle(0, 0, t, t + 24, fill=SOMBRE, stipple="gray75", outline="")]
+        self.id_poison.append(c.create_text(t / 2, 70, text="☠ CHOIX DU POISON ☠", fill=CREME,
+                                            font=("Bahnschrift SemiBold", 22)))
+        self.id_poison.append(c.create_text(t / 2, 105, text="Clique sur l'effet que tu préfères subir",
+                                            fill=DISCRET, font=("Bahnschrift", 12)))
+        self.boutons_poison = []
+        for i, e in enumerate((a, b)):
+            coul = RARETES[e["rarete"]][2]
+            bouton = tk.Label(c, text=f"{e['nom']}\n{RARETES[e['rarete']][3]}", bg=coul,
+                              fg=SOMBRE if clair(coul) else "white", font=("Bahnschrift SemiBold", 15),
+                              width=14, height=3, cursor="hand2")
+            bouton.bind("<Button-1>", lambda _e, e=e: self.poison_choisi(e))
+            self.boutons_poison.append(bouton)
+            self.id_poison.append(c.create_window(t / 2 + (-1 if i == 0 else 1) * 105, t / 2 + 20, window=bouton))
+        self.id_compte = c.create_text(t / 2, t - 40, text="", fill="#ffd54a", font=("Bahnschrift SemiBold", 18))
+        self.id_poison.append(self.id_compte)
+        self.root.lift()
+        self.compte_poison(secondes)
+
+    def compte_poison(self, reste):
+        if not getattr(self, "poison", None):
+            return
+        if reste <= 0:
+            a, b = self.poison
+            pire = max((a, b), key=lambda e: (self.ORDRE.index(e["rarete"]), random.random()))
+            self.etat.config(text="⏰ Trop tard : la roue choisit le pire !")
+            self.poison_choisi(pire)
+            return
+        self.canvas.itemconfig(self.id_compte, text=f"{reste} s… sinon c'est le pire 😈")
+        self.plus_tard(1000, lambda: self.compte_poison(reste - 1))
+
+    def fermer_poison(self):
+        for i in getattr(self, "id_poison", []):
+            self.canvas.delete(i)
+        for b in getattr(self, "boutons_poison", []):
+            b.destroy()
+        self.id_poison, self.boutons_poison, self.poison = [], [], None
+
+    def poison_choisi(self, e):
+        if not getattr(self, "poison", None):
+            return
+        self.fermer_poison()
+        self.mode_or = False
+        self.choix = self.effets.index(e)
+        _, _, coul, texte = RARETES[e["rarete"]]
+        self.resultat.config(text=f"☠ {e['nom']}" + ("" if e["rarete"] == "commun" else f"  ·  {texte} !"), fg=coul)
+        self.appliquer()
 
     def rafale(self, nombre_effets=3):
         """Plusieurs mini effets à la suite (20 à 40 s chacun)."""
@@ -1290,6 +1358,7 @@ class Appli:
             self.root.after_cancel(m)
         self.minuteurs = []
         self.cacher_flash()
+        self.fermer_poison()
         tout_annuler(garder_video, garder)
         if not silencieux:
             self.resultat.config(text="Tout est annulé", fg=CREME)
