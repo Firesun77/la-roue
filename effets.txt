@@ -29,7 +29,8 @@
 #   rien          sauvé !
 #   voix          Windows lit UNE phrase à voix haute (valeur = phrases séparées par | )
 #   double        X2 : la roue passe en OR, avec seulement les effets qui valent le coup en double :
-#                 vidéo 60 min ; klaxon, jumpscare, piège, voix : 2 fois ; message 2 fois plus long
+#                 vidéo 60 min ; klaxon, jumpscare, piège, voix : 2 fois ; message 2 fois plus long ;
+#                 daltonien : forcément SHINY
 #   relance       relance gratuite : la roue repart toute seule
 #
 # RARETÉ (plus c'est rare, plus la part est petite sur la roue) :

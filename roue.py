@@ -144,8 +144,8 @@ SHINY = [
 CHANCE_SHINY = 0.10   # 1 daltonisme sur 10 est shiny
 
 
-def daltonien_on(_):
-    if random.random() < CHANCE_SHINY:
+def daltonien_on(_, shiny=False):
+    if shiny or random.random() < CHANCE_SHINY:
         nom, m = random.choice(SHINY)
         filtre_on(m)
         return f"✨ SHINY ✨ : {nom} !"
@@ -523,7 +523,8 @@ EFFETS_PAR_DEFAUT = """\
 #   rien          sauvé !
 #   voix          Windows lit UNE phrase à voix haute (valeur = phrases séparées par | )
 #   double        X2 : la roue passe en OR, avec seulement les effets qui valent le coup en double :
-#                 vidéo 60 min ; klaxon, jumpscare, piège, voix : 2 fois ; message 2 fois plus long
+#                 vidéo 60 min ; klaxon, jumpscare, piège, voix : 2 fois ; message 2 fois plus long ;
+#                 daltonien : forcément SHINY
 #   relance       relance gratuite : la roue repart toute seule
 #   combo         COMBO : la roue tourne 2 fois et les 2 effets se cumulent (jamais 2 filtres)
 #
@@ -652,7 +653,7 @@ def etoile(d, x, y, r, couleur):
 
 ORS = ["#f2b705", "#ffd54a", "#d99a00"]
 # seuls effets présents sur la roue en or : ceux pour qui un x2 change vraiment quelque chose
-X2_OK = {"klaxon", "jumpscare", "piege", "voix", "message", "video", "video_debut"}
+X2_OK = {"klaxon", "jumpscare", "piege", "voix", "message", "video", "video_debut", "daltonien"}
 
 
 def etiquette_x2(e):
@@ -660,6 +661,8 @@ def etiquette_x2(e):
     t = e["type"]
     if t.startswith("video"):
         return f"{e['nom']} {VIDEO_MAX * 2} MIN"
+    if t == "daltonien":
+        return f"{e['nom']} SHINY"          # sur la roue en or, le daltonien est forcément shiny
     return f"{e['nom']} X2"
 
 
@@ -1007,6 +1010,10 @@ class Appli:
                 video_on(val, typ == "video", VIDEO_MAX * (2 if x2 else 1), e.get("volume", 100))
                 if x2:
                     self.etat.config(text=f"📺 Vidéo x2 : {VIDEO_MAX * 2} minutes !")
+            elif typ == "daltonien" and x2:
+                info = daltonien_on(val, shiny=True)
+                self.etat.config(text=f"{info} - jusqu'à la prochaine roue")
+                self.resultat.config(text=f"➜ {e['nom']} ✨ SHINY GARANTI ✨", fg="#ffd54a")
             elif typ in TYPES_LONGS:
                 info = TYPES_LONGS[typ][0](val)
                 if x2:
