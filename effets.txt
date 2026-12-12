@@ -10,7 +10,7 @@
 #   sepia         vieux film
 #   nocturne      vision nocturne (tout en vert)
 #   cave          écran très assombri
-#   daltonien     rouge et vert se confondent
+#   daltonien     un daltonisme au hasard (rouge, vert ou bleu/jaune) ; 1 fois sur 10 : version SHINY
 #   sature        couleurs saturées à fond
 #   retourne      écran principal à l'envers
 #   clics         clic gauche et clic droit inversés

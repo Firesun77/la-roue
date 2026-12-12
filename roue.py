@@ -114,7 +114,44 @@ def saturation(s_):
 SEPIA = matrice_ligne((0.393, 0.349, 0.272), (0.769, 0.686, 0.534), (0.189, 0.168, 0.131))
 NOCTURNE = matrice_ligne((0.05, 0.38, 0.05), (0.09, 0.75, 0.09), (0.02, 0.14, 0.02))
 CAVE = matrice_ligne((0.28, 0, 0), (0, 0.28, 0), (0, 0, 0.28))
-DALTONIEN = matrice_ligne((0.625, 0.7, 0), (0.375, 0.3, 0.3), (0, 0, 0.7))
+def depuis_sortie(m):
+    """Matrice écrite « sortie = M x entrée » (lignes = R, G, B de sortie) -> format de l'API Loupe."""
+    return matrice_ligne(*[tuple(m[o][i] for o in range(3)) for i in range(3)])
+
+
+def teinte(degres):
+    a, b = math.cos(math.radians(degres)), math.sin(math.radians(degres))
+    return depuis_sortie([
+        [0.213 + a * 0.787 - b * 0.213, 0.715 - a * 0.715 - b * 0.715, 0.072 - a * 0.072 + b * 0.928],
+        [0.213 - a * 0.213 + b * 0.143, 0.715 + a * 0.285 + b * 0.140, 0.072 - a * 0.072 - b * 0.283],
+        [0.213 - a * 0.213 - b * 0.787, 0.715 - a * 0.715 + b * 0.715, 0.072 + a * 0.928 + b * 0.072],
+    ])
+
+
+# Les 3 grands daltonismes (simulation)
+DALTONISMES = [
+    ("Protanopie : le rouge vire au kaki", depuis_sortie([[0.567, 0.433, 0], [0.558, 0.442, 0], [0, 0.242, 0.758]])),
+    ("Deutéranopie : rouge et vert se confondent", depuis_sortie([[0.625, 0.375, 0], [0.7, 0.3, 0], [0, 0.3, 0.7]])),
+    ("Tritanopie : bleu et jaune se confondent", depuis_sortie([[0.95, 0.05, 0], [0, 0.433, 0.567], [0, 0.475, 0.525]])),
+]
+# Versions SHINY (rares) : des couleurs étranges mais jolies
+SHINY = [
+    ("le rouge devient bleu", depuis_sortie([[0, 0, 1], [0, 1, 0], [1, 0, 0]])),
+    ("le rouge devient vert", depuis_sortie([[0, 1, 0], [1, 0, 0], [0, 0, 1]])),
+    ("toutes les couleurs tournent", depuis_sortie([[0, 0, 1], [1, 0, 0], [0, 1, 0]])),
+    ("teinte magique", teinte(150)),
+]
+CHANCE_SHINY = 0.10   # 1 daltonisme sur 10 est shiny
+
+
+def daltonien_on(_):
+    if random.random() < CHANCE_SHINY:
+        nom, m = random.choice(SHINY)
+        filtre_on(m)
+        return f"✨ SHINY ✨ : {nom} !"
+    nom, m = random.choice(DALTONISMES)
+    filtre_on(m)
+    return nom
 SATURE = saturation(2.6)
 
 filtre_actuel = IDENTITE[:]
@@ -418,7 +455,7 @@ TYPES_LONGS = {
     "sepia":       (lambda v: filtre_on(SEPIA), filtre_off),
     "nocturne":    (lambda v: filtre_on(NOCTURNE), filtre_off),
     "cave":        (lambda v: filtre_on(CAVE), filtre_off),
-    "daltonien":   (lambda v: filtre_on(DALTONIEN), filtre_off),
+    "daltonien":   (daltonien_on, filtre_off),
     "sature":      (lambda v: filtre_on(SATURE), filtre_off),
     "retourne":    (lambda v: orientation(2), lambda: orientation(0)),
     "hz":          (hz_on, hz_off),
@@ -465,7 +502,7 @@ EFFETS_PAR_DEFAUT = """\
 #   sepia         vieux film
 #   nocturne      vision nocturne (tout en vert)
 #   cave          écran très assombri
-#   daltonien     rouge et vert se confondent
+#   daltonien     un daltonisme au hasard (rouge, vert ou bleu/jaune) ; 1 fois sur 10 : version SHINY
 #   sature        couleurs saturées à fond
 #   retourne      écran principal à l'envers
 #   clics         clic gauche et clic droit inversés
@@ -971,10 +1008,14 @@ class Appli:
                 if x2:
                     self.etat.config(text=f"📺 Vidéo x2 : {VIDEO_MAX * 2} minutes !")
             elif typ in TYPES_LONGS:
-                TYPES_LONGS[typ][0](val)
+                info = TYPES_LONGS[typ][0](val)
                 if x2:
                     self.survie = {**getattr(self, "survie", {}), typ: 1}
                     self.etat.config(text="✨ x2 : l'effet dure pendant 2 roues !")
+                elif isinstance(info, str):
+                    self.etat.config(text=f"{info} - jusqu'à la prochaine roue")
+                    if info.startswith("✨"):
+                        self.resultat.config(text=f"➜ {e['nom']} ✨ SHINY ✨", fg="#ffd54a")
                 else:
                     self.etat.config(text="Actif jusqu'à la prochaine roue")
             elif typ == "klaxon":
