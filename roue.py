@@ -991,7 +991,9 @@ class Appli:
         if forces and not dore and not combo:
             self.choix = forces[0]  # mode test : effet forcé
         a0, ext = angles(liste)[self.choix]
-        cible = a0 + ext * (0.5 + random.uniform(-0.35, 0.35)) - 270
+        # point d'arrêt n'importe où dans la part (comme une vraie roue) : parfois à un cheveu du voisin
+        marge = min(0.03, 0.6 / max(ext, 1))     # juste assez pour que la flèche ne tombe pas pile sur la ligne
+        cible = a0 + ext * random.uniform(marge, 1 - marge) - 270
         self.depart = self.angle
         self.total = (cible - self.depart) % 360 + 360 * (7 if dore else 5)
         self.t0 = time.time()
