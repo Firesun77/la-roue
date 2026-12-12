@@ -34,6 +34,10 @@
 #                 daltonien : forcément SHINY
 #   relance       relance gratuite : la roue repart toute seule
 #   temps         ajoute du temps à la session en cours (valeur = minutes, ex. 15)
+#   rafale        plusieurs mini effets à la suite, 20 à 40 s chacun
+#
+# VERSION MINI : ajoute « duree=30 » à un effet long pour qu'il s'arrête tout seul après 30 s
+#   ex.  Flash noir et blanc ; gris ; duree=30 ; commun
 #
 # RARETÉ (plus c'est rare, plus la part est petite sur la roue) :
 #   commun (par défaut)   vert     x16
@@ -66,3 +70,7 @@ X2 ; double ; epique
 +2 h ; temps ; 120 ; legendaire
 # --- petite remarque (une seule phrase de la voix) ---
 Petite remarque ; voix ; Attention, derrière toi | T'es nul | ratio | a droite, Non l'autre droite ! | Il est où le skill ? | Abandonne, c'est mieux ; commun
+# --- versions mini (s'arrêtent toutes seules) ---
+Flash noir et blanc ; gris ; duree=30 ; commun
+Mini clics inversés ; clics ; duree=20 ; commun
+Rafale ; rafale ; epique

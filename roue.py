@@ -470,7 +470,8 @@ TYPES_LONGS = {
     "video":       (lambda v: video_on(v, True), video_off),
     "video_debut": (lambda v: video_on(v, False), video_off),
 }
-TYPES_COURTS = {"klaxon", "jumpscare", "message", "piege", "rien", "voix", "double", "relance", "combo", "temps"}
+TYPES_COURTS = {"klaxon", "jumpscare", "message", "piege", "rien", "voix", "double", "relance", "combo", "temps",
+                "rafale"}
 SPECIAUX = {"double", "relance", "combo"}   # relancent la roue : jamais tirés pendant un combo
 
 
@@ -533,6 +534,10 @@ EFFETS_PAR_DEFAUT = """\
 #                 daltonien : forcément SHINY
 #   relance       relance gratuite : la roue repart toute seule
 #   temps         ajoute du temps à la session en cours (valeur = minutes, ex. 15)
+#   rafale        plusieurs mini effets à la suite, 20 à 40 s chacun
+#
+# VERSION MINI : ajoute « duree=30 » à un effet long pour qu'il s'arrête tout seul après 30 s
+#   ex.  Flash noir et blanc ; gris ; duree=30 ; commun
 #   combo         COMBO : la roue tourne 2 fois et les 2 effets se cumulent (jamais 2 filtres)
 #
 # RARETÉ (plus c'est rare, plus la part est petite sur la roue) :
@@ -565,14 +570,17 @@ def lire_effets():
             continue
         morceaux = [m.strip() for m in ligne.split(";")]
         nom, typ = morceaux[0], (morceaux[1].lower() if len(morceaux) > 1 else "")
-        valeur, rarete, volume = "", "commun", 100
+        valeur, rarete, volume, duree = "", "commun", 100, 0
         for m in morceaux[2:]:
             cle = m.lower().translate(SANS_ACCENT).replace(" ", "")
             vol = re.fullmatch(r"vol(?:ume)?=?(\d+)%?", cle)
+            dur = re.fullmatch(r"duree=?(\d+)s?", cle)
             if cle in RARETES:
                 rarete = cle
             elif vol:
                 volume = max(10, min(600, int(vol.group(1))))
+            elif dur:
+                duree = max(3, int(dur.group(1)))     # version « mini » : l'effet s'arrête tout seul
             elif m:
                 valeur = m
         if typ not in TYPES_LONGS and typ not in TYPES_COURTS:
@@ -581,7 +589,8 @@ def lire_effets():
         if typ.startswith("video") and (not video_dispo or "youtu" not in valeur):
             erreurs.append(f"ligne {n} : " + ("FFmpeg absent" if not video_dispo else "lien YouTube manquant"))
             continue
-        effets.append({"nom": nom, "type": typ, "valeur": valeur, "rarete": rarete, "volume": volume})
+        effets.append({"nom": nom, "type": typ, "valeur": valeur, "rarete": rarete, "volume": volume,
+                       "duree": duree})
     # perso.txt : « Nom ; vol=XXX » pour changer le volume d'un effet sur ce PC seulement
     if FICHIER_PERSO.exists():
         for ligne in FICHIER_PERSO.read_text(encoding="utf-8-sig").splitlines():
@@ -1057,6 +1066,14 @@ class Appli:
                 info = daltonien_on(val, shiny=True)
                 self.etat.config(text=f"{info} - jusqu'à la prochaine roue")
                 self.resultat.config(text=f"➜ {e['nom']} ✨ SHINY GARANTI ✨", fg="#ffd54a")
+            elif typ in TYPES_LONGS and e.get("duree") and not x2:
+                # version mini : s'arrête toute seule au bout de quelques secondes
+                info = TYPES_LONGS[typ][0](val)
+                self.plus_tard(e["duree"] * 1000, lambda f=TYPES_LONGS[typ][1]: (f(), self.etat.config(text="Effet terminé.")))
+                detail = f"{info} - " if isinstance(info, str) and not info.startswith("✨") else ""
+                self.etat.config(text=f"⏱ {detail}pendant {e['duree']} s")
+                if isinstance(info, str) and info.startswith("✨"):
+                    self.resultat.config(text=f"➜ {e['nom']} ✨ SHINY ✨", fg="#ffd54a")
             elif typ in TYPES_LONGS:
                 info = TYPES_LONGS[typ][0](val)
                 if x2:
@@ -1093,6 +1110,8 @@ class Appli:
                 self.mode_or = True
                 self.etat.config(text="✨ X2 : la roue passe en or !")
                 self.plus_tard(1800, self.lancer)
+            elif typ == "rafale":
+                self.rafale()
             elif typ == "temps":
                 self.ajouter_temps(nombre(val, 15) * (2 if x2 else 1))
             elif typ == "relance":
@@ -1116,6 +1135,29 @@ class Appli:
             self.plus_tard(1500, self.lancer)   # 2e effet du combo
         elif self.surprise.get() and typ not in SPECIAUX:
             self.programmer_surprise(discret=True)
+
+    def rafale(self, nombre_effets=3):
+        """Plusieurs mini effets à la suite (20 à 40 s chacun)."""
+        minis = [e for e in self.effets if e.get("duree") and e["type"] in TYPES_LONGS]
+        if not minis:
+            minis = [{"nom": n, "type": t, "valeur": ""} for n, t in
+                     (("Noir et blanc", "gris"), ("Négatif", "negatif"), ("Clics inversés", "clics"),
+                      ("Saturé", "sature"), ("Sépia", "sepia"))]
+        tirage = random.sample(minis, min(nombre_effets, len(minis)))
+        debut = 0
+        for i, e in enumerate(tirage):
+            duree = random.uniform(20, 40)
+
+            def lancer_un(e=e, i=i, duree=duree):
+                tout_annuler(garder_video=True)          # on enlève l'effet précédent de la rafale
+                info = TYPES_LONGS[e["type"]][0](e["valeur"])
+                detail = f" ({info.split(':')[0].strip()})" if isinstance(info, str) and not info.startswith("✨") else ""
+                self.etat.config(text=f"💥 RAFALE {i + 1}/{len(tirage)} : {e['nom']}{detail} - {int(duree)} s")
+
+            self.plus_tard(debut * 1000, lancer_un)
+            debut += duree
+        self.plus_tard(debut * 1000, lambda: (tout_annuler(garder_video=True),
+                                              self.etat.config(text="💥 Rafale terminée !")))
 
     def flash(self, texte, secondes):
         """Grand texte clignotant DANS la fenêtre de la roue (jamais par-dessus le jeu)."""
