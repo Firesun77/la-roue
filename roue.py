@@ -536,7 +536,7 @@ EFFETS_PAR_DEFAUT = """\
 #   temps         ajoute du temps à la session en cours (valeur = minutes, ex. 15)
 #   rafale        plusieurs mini effets à la suite, 20 à 40 s chacun
 #   surenchere    la roue repart avec seulement la rareté de l'effet d'avant ET au-dessus
-#                 (si l'effet d'avant était commun : simple relance)
+#                 (si l'effet d'avant était commun : directement la roue rare)
 #                 si elle retombe pendant la surenchère, la roue monte d'un cran (rare -> épique -> …)
 #                 et sur la roue mythique : case CHAOS = roue du chaos, 2 min de CHAOS TOTAL
 #   poison        CHOIX DU POISON : 2 effets (surtout petits) proposés, 10 s pour cliquer, sinon le pire
@@ -1460,7 +1460,8 @@ class Appli:
             elif typ == "surenchere":
                 chaine = getattr(self, "niveau_surenchere", None)
                 # 1re surenchère : rareté de l'effet d'avant ; si elle retombe pendant la surenchère : un cran au-dessus
-                niveau = precedent if chaine is None else min(chaine + 1, len(ORDRE_RARETES) - 1)
+                # (un effet commun avant ? on part directement sur la roue rare)
+                niveau = max(precedent, 1) if chaine is None else min(chaine + 1, len(ORDRE_RARETES) - 1)
                 self.niveau_surenchere = niveau
                 self.min_rang = niveau
                 cran = RARETES[ORDRE_RARETES[niveau]][3].lower()
@@ -1468,8 +1469,6 @@ class Appli:
                     self.etat.config(text=f"⬆⬆ ENCORE UNE SURENCHÈRE ! La roue monte : {cran} ou mieux !")
                 elif niveau:
                     self.etat.config(text=f"⬆ SURENCHÈRE : la roue repart, {cran} ou mieux !")
-                else:
-                    self.etat.config(text="⬆ Surenchère : l'effet d'avant était commun, simple relance !")
                 self.plus_tard(1600, self.lancer)
             elif typ == "relance":
                 self.etat.config(text="🔄 Relance gratuite !")
