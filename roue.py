@@ -1298,8 +1298,8 @@ class Appli:
             if reduite:
                 liste = alterner(reduite)
                 self.preparer_roue(liste=liste)
-        elif getattr(self, "roue_doree", False) or getattr(self, "roue_speciale", False):
-            self.preparer_roue()
+        elif not dore and (getattr(self, "roue_doree", False) or getattr(self, "roue_speciale", False)):
+            self.preparer_roue()    # retour à la roue normale (sans écraser la roue en or qu'on vient de dessiner)
         self.liste_tour = liste
         self.en_cours = True
         self.etat.config(text="effets.txt : " + " / ".join(erreurs[:3]) if erreurs else "")
