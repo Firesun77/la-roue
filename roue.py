@@ -133,10 +133,13 @@ def teinte(degres):
 
 
 # Les 3 grands daltonismes (simulation)
-DALTONISMES = [
-    ("Protanopie : le rouge vire au kaki", depuis_sortie([[0.567, 0.433, 0], [0.558, 0.442, 0], [0, 0.242, 0.758]])),
-    ("Deutéranopie : rouge et vert se confondent", depuis_sortie([[0.625, 0.375, 0], [0.7, 0.3, 0], [0, 0.3, 0.7]])),
-    ("Tritanopie : bleu et jaune se confondent", depuis_sortie([[0.95, 0.05, 0], [0, 0.433, 0.567], [0, 0.475, 0.525]])),
+DALTONISMES = [   # matrices de Machado et al. (2009), sévérité maximale : plus fidèles que les anciennes
+    ("Protanopie : rouge et vert se confondent, le rouge s'assombrit",
+     depuis_sortie([[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]])),
+    ("Deutéranopie : rouge et vert se confondent en kaki",
+     depuis_sortie([[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]])),
+    ("Tritanopie : bleu et jaune se confondent",
+     depuis_sortie([[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.303900]])),
 ]
 # Versions SHINY (rares) : des couleurs étranges mais jolies
 SHINY = [
