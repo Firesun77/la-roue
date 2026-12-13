@@ -39,6 +39,8 @@
 #                 (si l'effet d'avant était commun : directement la roue rare)
 #                 si elle retombe pendant la surenchère, la roue monte d'un cran (rare -> épique -> …)
 #                 et sur la roue mythique : case ARC-EN-CIEL = 2 min de CHAOS TOTAL
+#   paupiere      PAUPIÈRES LOURDES : l'écran se ferme une fraction de seconde, de plus en plus souvent
+#                 (toutes les 30 s au début, jusqu'à toutes les 8 s), jusqu'à la prochaine roue
 #   poison        CHOIX DU POISON : 2 effets (surtout petits) proposés, 10 s pour cliquer, sinon le pire
 #
 # VERSION MINI : ajoute « duree=30 » à un effet long pour qu'il s'arrête tout seul après 30 s
@@ -65,7 +67,7 @@ Vision nocturne ; nocturne ; epique
 Daltonien ; daltonien ; rare
 Saturé ; sature ; rare
 Mode cave ; cave ; epique
-Commentateur ; commentateur ; Attention, derrière toi | T'es nul | ratio | a droite, Non l'autre droite ! | Il est où le skill ? | Abandonne, c'est mieux ; rare
+Commentateur ; commentateur ; Attention, derrière toi | T'es nul | ratio | a droite, Non l'autre droite ! | Tiki brrrrr | Il est où le skill ? | Abandonne, c'est mieux ; rare
 Relance gratuite ; relance ; rare
 X2 ; double ; epique
 
@@ -81,3 +83,4 @@ Mini clics inversés ; clics ; duree=20 ; commun
 Rafale ; rafale ; epique
 Choix du poison ; poison ; commun
 Surenchère ; surenchere ; commun
+Paupières lourdes ; paupiere ; rare

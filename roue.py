@@ -477,7 +477,7 @@ TYPES_LONGS = {
     "video_debut": (lambda v: video_on(v, False), video_off),
 }
 TYPES_COURTS = {"klaxon", "jumpscare", "message", "piege", "rien", "voix", "double", "relance", "combo", "temps",
-                "rafale", "poison", "surenchere", "arcenciel", "surprise"}
+                "rafale", "poison", "surenchere", "arcenciel", "surprise", "paupiere"}
 SPECIAUX = {"double", "relance", "combo", "surenchere", "arcenciel"}   # relancent la roue : jamais tirés pendant un combo
 
 
@@ -545,6 +545,8 @@ EFFETS_PAR_DEFAUT = """\
 #                 (si l'effet d'avant était commun : directement la roue rare)
 #                 si elle retombe pendant la surenchère, la roue monte d'un cran (rare -> épique -> …)
 #                 et sur la roue mythique : case CHAOS = roue du chaos, 2 min de CHAOS TOTAL
+#   paupiere      PAUPIÈRES LOURDES : l'écran se ferme une fraction de seconde, de plus en plus souvent
+#                 (toutes les 30 s au début, jusqu'à toutes les 8 s), jusqu'à la prochaine roue
 #   poison        CHOIX DU POISON : 2 effets (surtout petits) proposés, 10 s pour cliquer, sinon le pire
 #
 # VERSION MINI : ajoute « duree=30 » à un effet long pour qu'il s'arrête tout seul après 30 s
@@ -1461,6 +1463,8 @@ class Appli:
                 self.plus_tard(1800, self.lancer)
             elif typ == "rafale":
                 self.rafale()
+            elif typ == "paupiere":
+                self.paupieres_lourdes()
             elif typ == "poison":
                 self.choix_du_poison()
             elif typ == "temps":
@@ -1641,6 +1645,35 @@ class Appli:
             self.plus_tard(random.uniform(3, 6) * 1000, tic)
 
         tic()
+
+    # ---------------------------------------------------------------- paupières lourdes
+    def paupieres_lourdes(self):
+        """Jusqu'à la prochaine roue : l'écran se « ferme » une fraction de seconde, de plus en plus souvent."""
+        noir = matrice_ligne((0.04, 0, 0), (0, 0.04, 0), (0, 0, 0.04))
+        etat = {"intervalle": 30.0}
+
+        def ouvrir():
+            try:
+                couleurs(filtre_actuel)          # on rouvre les yeux (en gardant un éventuel filtre)
+            except RuntimeError:
+                pass
+
+        def cligner():
+            try:
+                couleurs(produit(filtre_actuel, noir))
+            except RuntimeError:
+                return
+            ferme = random.uniform(0.3, 0.6)
+            self.plus_tard(ferme * 1000, ouvrir)
+            if random.random() < 0.2:            # parfois un double clignement
+                self.plus_tard(ferme * 1000 + 250, lambda: (couleurs(produit(filtre_actuel, noir)),
+                                                              self.plus_tard(300, ouvrir)))
+            # de plus en plus souvent : 30 s au début, puis -15 % à chaque fois, jamais moins de 8 s
+            etat["intervalle"] = max(8.0, etat["intervalle"] * 0.85)
+            self.plus_tard(etat["intervalle"] * random.uniform(0.7, 1.3) * 1000, cligner)
+
+        self.etat.config(text="😴 Paupières lourdes… jusqu'à la prochaine roue")
+        self.plus_tard(random.uniform(5, 10) * 1000, cligner)
 
     def rafale(self, nombre_effets=3):
         """Plusieurs mini effets à la suite (20 à 40 s chacun)."""
