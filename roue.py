@@ -538,7 +538,7 @@ EFFETS_PAR_DEFAUT = """\
 #   surenchere    la roue repart avec seulement la rareté de l'effet d'avant ET au-dessus
 #                 (si l'effet d'avant était commun : simple relance)
 #                 si elle retombe pendant la surenchère, la roue monte d'un cran (rare -> épique -> …)
-#                 et sur la roue mythique : case ARC-EN-CIEL = 2 min de CHAOS TOTAL
+#                 et sur la roue mythique : case CHAOS = roue du chaos, 2 min de CHAOS TOTAL
 #   poison        CHOIX DU POISON : 2 effets (surtout petits) proposés, 10 s pour cliquer, sinon le pire
 #
 # VERSION MINI : ajoute « duree=30 » à un effet long pour qu'il s'arrête tout seul après 30 s
@@ -660,12 +660,16 @@ SANS_ACCENT = str.maketrans("éèêëÉÈ", "eeeeee")
 ORDRE_RARETES = list(RARETES)   # commun, rare, epique, legendaire, mythique
 
 
+def poids_de(e):
+    return e.get("poids") or RARETES[e["rarete"]][0]
+
+
 def angles(effets):
     """(début, étendue) en degrés de chaque part, proportionnels à la rareté."""
-    total = sum(RARETES[e["rarete"]][0] for e in effets)
+    total = sum(poids_de(e) for e in effets)
     res, a = [], 0.0
     for e in effets:
-        ext = 360 * RARETES[e["rarete"]][0] / total
+        ext = 360 * poids_de(e) / total
         res.append((a, ext))
         a += ext
     return res
@@ -789,34 +793,46 @@ def dessiner_roue(effets, taille, dore=False, arcenciel=False):
     return img.resize((taille, taille), Image.LANCZOS)
 
 
-def dessiner_roue_arcenciel(liste, taille):
-    """Roue du chaos, style carte holographique : argent irisé, rayons, paillettes et éclats dorés.
-    liste = les cases (CHAOS…) + la minuscule case SURPRISE."""
+def eclat_flou(img, x, y, longueur, couleur=(255, 226, 120), etirement=None, force=1.0, angle=0):
+    """Éclat lumineux doux : un cœur brillant + 4 rayons fins et flous, plus ou moins étirés."""
+    from PIL import ImageFilter
+    eh, ev = etirement or (random.uniform(0.6, 1.6), random.uniform(0.6, 1.6))
+    taille = int(longueur * 2 * max(eh, ev, 1) + longueur)
+    cc = taille / 2
+    m = Image.new("L", (taille, taille), 0)
+    d = ImageDraw.Draw(m)
+    w = longueur * 0.07
+    d.polygon([(cc - longueur * eh, cc), (cc, cc - w), (cc + longueur * eh, cc), (cc, cc + w)], fill=230)
+    d.polygon([(cc, cc - longueur * ev), (cc + w, cc), (cc, cc + longueur * ev), (cc - w, cc)], fill=230)
+    d.ellipse((cc - longueur * 0.38, cc - longueur * 0.38, cc + longueur * 0.38, cc + longueur * 0.38), fill=70)
+    flou = m.filter(ImageFilter.GaussianBlur(longueur * 0.07))
+    if force != 1.0:   # plus visible sur un fond clair
+        flou = flou.point(lambda v: min(255, int(v * force)))
+    coeur = Image.new("L", (taille, taille), 0)
+    r = longueur * 0.13
+    ImageDraw.Draw(coeur).ellipse((cc - r, cc - r, cc + r, cc + r), fill=255)
+    flou = Image.composite(Image.new("L", flou.size, 255), flou, coeur.filter(ImageFilter.GaussianBlur(longueur * 0.06)))
+    calque = Image.new("RGBA", (taille, taille), couleur + (0,))
+    calque.putalpha(flou)
+    blanc = Image.new("RGBA", (taille, taille), (255, 255, 250, 0))
+    blanc.putalpha(coeur.filter(ImageFilter.GaussianBlur(longueur * 0.05)))
+    calque.alpha_composite(blanc)
+    if angle:
+        calque = calque.rotate(angle, expand=True, resample=Image.BICUBIC)
+    img.alpha_composite(calque, (int(x - calque.width / 2), int(y - calque.height / 2)))
+
+
+def texture_holo(S, k, eclats=13):
+    """Texture holographique (argent irisé, rayons, paillettes, éclats flous étirés en hauteur), S x S."""
     import colorsys
     from PIL import ImageFilter
-    k = 3
-    S = taille * k
     c = S / 2
-    anneau = 22 * k
-    r_int = c - anneau - 2 * k
-    parts = angles(liste)
-
-    masque = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(masque).ellipse((c - r_int, c - r_int, c + r_int, c + r_int), fill=255)
-
-    def dans_la_roue(calque):
-        calque.putalpha(Image.composite(calque.getchannel("A"), Image.new("L", (S, S), 0), masque))
-        return calque
-
-    # 1) fond argenté
     holo = Image.new("RGBA", (S, S), (205, 210, 222, 255))
-    # 2) reflets arc-en-ciel en bandes diagonales (comme une carte holographique)
     bande = Image.new("RGB", (360, 1))
     bande.putdata([tuple(int(x * 255) for x in colorsys.hsv_to_rgb((i * 2.3 % 360) / 360, 0.7, 1.0)) for i in range(360)])
-    irise = bande.resize((S, S), Image.BILINEAR).rotate(35, resample=Image.BICUBIC, expand=False).convert("RGBA")
+    irise = bande.resize((S, S), Image.BILINEAR).rotate(35, resample=Image.BICUBIC).convert("RGBA")
     irise.putalpha(175)
     holo.alpha_composite(irise)
-    # reflets blancs brillants en diagonale
     reflet = Image.new("L", (S, S), 0)
     rfd = ImageDraw.Draw(reflet)
     for _ in range(3):
@@ -826,14 +842,12 @@ def dessiner_roue_arcenciel(liste, taille):
     brillance = Image.new("RGBA", (S, S), (255, 255, 255, 0))
     brillance.putalpha(reflet.filter(ImageFilter.GaussianBlur(14 * k)))
     holo.alpha_composite(brillance)
-    # 3) arc-en-ciel circulaire léger par-dessus
     cercle = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     cd = ImageDraw.Draw(cercle)
     for a in range(0, 360, 2):
         coul = tuple(int(x * 255) for x in colorsys.hsv_to_rgb(a / 360, 0.6, 1.0))
         cd.pieslice((0, 0, S, S), a, a + 2.5, fill=coul + (70,))
     holo.alpha_composite(cercle)
-    # 4) rayons qui partent du centre
     rayons = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     rd = ImageDraw.Draw(rayons)
     a = 0.0
@@ -843,68 +857,187 @@ def dessiner_roue_arcenciel(liste, taille):
                     fill=(255, 255, 255, random.randint(25, 70)) if random.random() < 0.6 else (40, 30, 60, random.randint(10, 30)))
         a += large + random.uniform(0.4, 2.5)
     holo.alpha_composite(rayons.filter(ImageFilter.GaussianBlur(1.5 * k)))
-    # 5) paillettes fines (grain holographique)
     grain = Image.effect_noise((S // 3, S // 3), 90).resize((S, S), Image.NEAREST)
     grain = grain.point(lambda v: 255 if v > 232 else 0).filter(ImageFilter.GaussianBlur(0.8 * k))
     paillettes = Image.new("RGBA", (S, S), (255, 255, 255, 0))
     paillettes.putalpha(grain)
     holo.alpha_composite(paillettes)
-    # 6) grands éclats dorés « shiny » avec halo flou
-    eclats = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    halo = Image.new("L", (S, S), 0)
-    ed, hd = ImageDraw.Draw(eclats), ImageDraw.Draw(halo)
-    for _ in range(11):
+    for _ in range(eclats):    # éclats flous, étirés surtout en hauteur
         ang = random.uniform(0, 2 * math.pi)
-        dist = r_int * math.sqrt(random.uniform(0.15, 0.85))
-        x, y = c + math.cos(ang) * dist, c + math.sin(ang) * dist
-        r = random.uniform(10, 26) * k
-        hd.ellipse((x - r * 0.9, y - r * 0.9, x + r * 0.9, y + r * 0.9), fill=170)
-        etoile(ed, x, y, r, (255, 225, 70, 255))
-        etoile(ed, x, y, r * 0.45, (255, 252, 220, 255))
-    lueur = Image.new("RGBA", (S, S), (255, 240, 150, 0))
-    lueur.putalpha(halo.filter(ImageFilter.GaussianBlur(9 * k)))
-    holo.alpha_composite(lueur)
-    holo.alpha_composite(eclats.filter(ImageFilter.GaussianBlur(0.6 * k)))
+        dist = (c * 0.85) * math.sqrt(random.uniform(0.1, 0.85))
+        # chaque éclat a sa propre orientation ; certains sont énormément étirés, d'autres presque ronds
+        long_axe = random.choice([random.uniform(1.0, 1.5), random.uniform(1.5, 2.2), random.uniform(2.5, 3.8)])
+        eclat_flou(holo, c + math.cos(ang) * dist, c + math.sin(ang) * dist, random.uniform(18, 40) * k,
+                   random.choice([(255, 205, 60), (255, 220, 100), (255, 190, 40)]),
+                   etirement=(random.uniform(0.4, 0.9), long_axe), force=1.6, angle=random.uniform(-40, 40))
+    return holo
+
+
+def dans_disque(calque, S, rayon):
+    masque = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(masque).ellipse((S / 2 - rayon, S / 2 - rayon, S / 2 + rayon, S / 2 + rayon), fill=255)
+    calque.putalpha(Image.composite(calque.getchannel("A"), Image.new("L", (S, S), 0), masque))
+    return calque
+
+
+def texte_radial(img, texte, a, rr, c, taille_txt, fill, stroke=None, stroke_w=0):
+    f = police(taille_txt)
+    w, h = int(f.getlength(texte)) + 10 + 2 * stroke_w, int(taille_txt * 1.5) + 2 * stroke_w
+    couche = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(couche).text((5 + stroke_w, h / 2), texte, font=f, anchor="lm", fill=fill,
+                                stroke_width=stroke_w, stroke_fill=stroke)
+    couche = couche.rotate(-a, expand=True, resample=Image.BICUBIC)
+    img.alpha_composite(couche, (int(c + math.cos(math.radians(a)) * rr - couche.width / 2),
+                                 int(c + math.sin(math.radians(a)) * rr - couche.height / 2)))
+
+
+def dessiner_roue_lave(liste, taille):
+    """Roue du CHAOS : ambiance pesante, roche sombre et lave. La minuscule case SURPRISE est holographique."""
+    from PIL import ImageFilter
+    k = 3
+    S = taille * k
+    c = S / 2
+    anneau = 22 * k
+    r_int = c - anneau - 2 * k
+    parts = angles(liste)
+    # roche sombre avec lueur rouge au centre
+    lave = Image.new("RGBA", (S, S), (14, 8, 8, 255))
+    lueur = Image.new("L", (S, S), 0)
+    ld = ImageDraw.Draw(lueur)
+    for j in range(20):
+        r = r_int * (1 - j * 0.045)
+        ld.ellipse((c - r, c - r, c + r, c + r), fill=int(8 + j * 6))
+    rouge = Image.new("RGBA", (S, S), (150, 25, 5, 0))
+    rouge.putalpha(lueur.filter(ImageFilter.GaussianBlur(20 * k)))
+    lave.alpha_composite(rouge)
+    # fissures de lave (lignes brisées, lueur floue + cœur jaune)
+    fissures = Image.new("L", (S, S), 0)
+    coeurs = Image.new("L", (S, S), 0)
+    fd, cdr = ImageDraw.Draw(fissures), ImageDraw.Draw(coeurs)
+    for _ in range(16):
+        ang = random.uniform(0, 2 * math.pi)
+        x, y = c + math.cos(ang) * r_int * 0.22, c + math.sin(ang) * r_int * 0.22
+        pts = [(x, y)]
+        for _ in range(random.randint(5, 9)):
+            ang += random.uniform(-0.5, 0.5)
+            pas = random.uniform(0.07, 0.14) * r_int
+            x, y = x + math.cos(ang) * pas, y + math.sin(ang) * pas
+            pts.append((x, y))
+            if random.random() < 0.25:     # petite branche
+                b_ang = ang + random.choice((-1, 1)) * random.uniform(0.6, 1.1)
+                fd.line([(x, y), (x + math.cos(b_ang) * pas, y + math.sin(b_ang) * pas)], fill=200, width=int(4 * k))
+        fd.line(pts, fill=255, width=int(random.uniform(5, 9) * k), joint="curve")
+        cdr.line(pts, fill=255, width=int(1.6 * k), joint="curve")
+    orange = Image.new("RGBA", (S, S), (255, 90, 10, 0))
+    orange.putalpha(fissures.filter(ImageFilter.GaussianBlur(4 * k)))
+    lave.alpha_composite(orange)
+    jaune = Image.new("RGBA", (S, S), (255, 210, 90, 0))
+    jaune.putalpha(coeurs.filter(ImageFilter.GaussianBlur(0.8 * k)))
+    lave.alpha_composite(jaune)
+    # braises
+    braises = Image.new("L", (S, S), 0)
+    bd = ImageDraw.Draw(braises)
+    for _ in range(90):
+        ang = random.uniform(0, 2 * math.pi)
+        dist = r_int * math.sqrt(random.uniform(0.05, 0.95))
+        x, y, r = c + math.cos(ang) * dist, c + math.sin(ang) * dist, random.uniform(1, 3) * k
+        bd.ellipse((x - r, y - r, x + r, y + r), fill=random.randint(120, 255))
+    braise = Image.new("RGBA", (S, S), (255, 140, 40, 0))
+    braise.putalpha(braises.filter(ImageFilter.GaussianBlur(1.2 * k)))
+    lave.alpha_composite(braise)
+    # assombrir les bords (vignette)
+    vignette = Image.new("L", (S, S), 0)
+    vd = ImageDraw.Draw(vignette)
+    vd.ellipse((0, 0, S, S), fill=160)
+    vd.ellipse((c - r_int * 0.78, c - r_int * 0.78, c + r_int * 0.78, c + r_int * 0.78), fill=0)
+    noir = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    noir.putalpha(vignette.filter(ImageFilter.GaussianBlur(25 * k)))
+    lave.alpha_composite(noir)
 
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.ellipse((0, 0, S - 1, S - 1), fill=FOND2)
-    d.ellipse((anneau - 3 * k, anneau - 3 * k, S - anneau + 3 * k, S - anneau + 3 * k), fill="#e8d48a")
-    img.alpha_composite(dans_la_roue(holo))
+    d.ellipse((0, 0, S - 1, S - 1), fill="#0a0606")
+    d.ellipse((anneau - 3 * k, anneau - 3 * k, S - anneau + 3 * k, S - anneau + 3 * k), fill="#7a1a08")
+    img.alpha_composite(dans_disque(lave, S, r_int))
     d = ImageDraw.Draw(img)
-
-    # séparations discrètes + textes
     for (a0, ext), e in zip(parts, liste):
         rad = math.radians(a0)
-        d.line((c, c, c + math.cos(rad) * r_int, c + math.sin(rad) * r_int), fill=(255, 255, 255, 150), width=k)
+        d.line((c, c, c + math.cos(rad) * r_int, c + math.sin(rad) * r_int), fill=(0, 0, 0, 200), width=2 * k)
+    gemme = None
     for (a0, ext), e in zip(parts, liste):
-        surprise = e["type"] == "surprise"
-        if surprise:   # minuscule case sombre et dorée
-            d.pieslice((c - r_int, c - r_int, c + r_int, c + r_int), a0, a0 + ext, fill=SOMBRE, outline="#ffd54a", width=2 * k)
-        texte = "SURPRISE !" if surprise else "CHAOS"
-        taille_txt = (9 if surprise else 19) * k
-        f = police(taille_txt)
-        w, h = int(f.getlength(texte)) + 10, int(taille_txt * 1.5)
-        couche = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        cdr = ImageDraw.Draw(couche)
-        if surprise:
-            cdr.text((5, h / 2), texte, font=f, anchor="lm", fill="#ffd54a")
-        else:   # noir avec contour clair : lisible sur l'holographique
-            cdr.text((5, h / 2), texte, font=f, anchor="lm", fill="#111318", stroke_width=2 * k, stroke_fill=(255, 255, 255, 200))
-        a = a0 + ext / 2
-        couche = couche.rotate(-a, expand=True, resample=Image.BICUBIC)
-        rr = r_int * (0.68 if surprise else 0.6)
-        img.alpha_composite(couche, (int(c + math.cos(math.radians(a)) * rr - couche.width / 2),
-                                     int(c + math.sin(math.radians(a)) * rr - couche.height / 2)))
-    # contour doré à petites lumières
+        if e["type"] == "surprise":
+            # la case surprise : un éclat holographique au milieu des ténèbres
+            holo = texture_holo(S, k, eclats=4)
+            masque = Image.new("L", (S, S), 0)
+            ImageDraw.Draw(masque).pieslice((c - r_int, c - r_int, c + r_int, c + r_int), a0, a0 + ext, fill=255)
+            holo.putalpha(masque)
+            # aura lumineuse autour du fil pour qu'on la repère dans le noir
+            aura = Image.new("L", (S, S), 0)
+            ImageDraw.Draw(aura).pieslice((c - r_int, c - r_int, c + r_int, c + r_int), a0 - 2, a0 + ext + 2, fill=200)
+            halo = Image.new("RGBA", (S, S), (255, 230, 255, 0))
+            halo.putalpha(dans_disque(Image.merge("RGBA", [aura] * 4), S, r_int).getchannel("A")
+                          .filter(ImageFilter.GaussianBlur(6 * k)))
+            img.alpha_composite(halo)
+            img.alpha_composite(holo)
+            d = ImageDraw.Draw(img)
+            d.pieslice((c - r_int, c - r_int, c + r_int, c + r_int), a0, a0 + ext, outline="#ffffff", width=k)
+            gemme = math.radians(a0 + ext / 2)     # gemme arc-en-ciel dessinée plus bas, sur le contour
+            texte_radial(img, "?", a0 + ext / 2, r_int * 0.86, c, 14 * k, "white", (20, 4, 2), 2 * k)
+        else:
+            texte_radial(img, "CHAOS", a0 + ext / 2, r_int * 0.6, c, 19 * k, "#ff7a1a", (20, 4, 2), 2 * k)
+    d = ImageDraw.Draw(img)
+    rm = c - anneau / 2 - 1.5 * k
+    for j in range(48):
+        a = math.radians(j * 7.5)
+        x, y = c + math.cos(a) * rm, c + math.sin(a) * rm
+        t = (3.0 if j % 2 else 2.0) * k
+        d.ellipse((x - t, y - t, x + t, y + t), fill="#ff5a1a" if j % 2 else "#5a1206")
+    for r, coul in ((40 * k, "#050303"), (36 * k, "#7a1a08"), (24 * k, "#1a0805"), (9 * k, "#ff5a1a")):
+        d.ellipse((c - r, c - r, c + r, c + r), fill=coul)
+    if gemme is not None:
+        import colorsys
+        gx, gy = c + math.cos(gemme) * (c - anneau / 2 - 1.5 * k), c + math.sin(gemme) * (c - anneau / 2 - 1.5 * k)
+        for i, rg in enumerate((9, 7, 5, 3)):
+            col = tuple(int(v * 255) for v in colorsys.hsv_to_rgb(i * 0.22, 0.6, 1))
+            d.ellipse((gx - rg * k, gy - rg * k, gx + rg * k, gy + rg * k), fill=col)
+    return img.resize((taille, taille), Image.LANCZOS)
+
+
+# montant, rareté, poids (le 500 € a une rareté de fou)
+JACKPOT = [(50, "commun", 16), (75, "rare", 8), (100, "rare", 8), (150, "epique", 4), (200, "legendaire", 2),
+           (250, "mythique", 1), (500, "mythique", 0.2)]
+
+
+def dessiner_roue_jackpot(liste, taille):
+    """Roue du JACKPOT : holographique façon carte rare, éclats dorés, montants en euros."""
+    k = 3
+    S = taille * k
+    c = S / 2
+    anneau = 22 * k
+    r_int = c - anneau - 2 * k
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.ellipse((0, 0, S - 1, S - 1), fill=FOND2)
+    d.ellipse((anneau - 3 * k, anneau - 3 * k, S - anneau + 3 * k, S - anneau + 3 * k), fill="#ffd54a")
+    img.alpha_composite(dans_disque(texture_holo(S, k), S, r_int))
+    d = ImageDraw.Draw(img)
+    parts = angles(liste)
+    for (a0, ext), e in zip(parts, liste):
+        rad = math.radians(a0)
+        d.line((c, c, c + math.cos(rad) * r_int, c + math.sin(rad) * r_int), fill=(255, 255, 255, 200), width=2 * k)
+    for (a0, ext), e in zip(parts, liste):
+        texte_radial(img, e["nom"], a0 + ext / 2, r_int * 0.62, c, int(max(12, min(26, ext * 0.9))) * k,
+                     "#111318", (255, 255, 255, 220), 2 * k)
+    d = ImageDraw.Draw(img)
     rm = c - anneau / 2 - 1.5 * k
     for j in range(48):
         a = math.radians(j * 7.5)
         x, y = c + math.cos(a) * rm, c + math.sin(a) * rm
         t = (3.2 if j % 2 else 2.2) * k
         d.ellipse((x - t, y - t, x + t, y + t), fill="#ffe9a8" if j % 2 else "white")
-    for r, coul in ((40 * k, SOMBRE), (36 * k, "#e8d48a"), (24 * k, "#c9ccd8"), (9 * k, "white")):
+    for r, coul in ((40 * k, SOMBRE), (36 * k, "#ffd54a"), (24 * k, "#fff3c4")):
         d.ellipse((c - r, c - r, c + r, c + r), fill=coul)
+    d.text((c, c), "€", font=police(18 * k), anchor="mm", fill="#111318")
     return img.resize((taille, taille), Image.LANCZOS)
 
 
@@ -1134,13 +1267,22 @@ class Appli:
         min_rang = getattr(self, "min_rang", 0)
         self.min_rang = 0
         liste = self.effets_or if dore else effets
-        if arc:
+        jackpot = getattr(self, "mode_jackpot", False)
+        if jackpot:
+            liste = [{"nom": f"{montant} €", "type": "jackpot", "valeur": str(montant), "rarete": r, "poids": w}
+                     for montant, r, w in JACKPOT]
+            self.roue_speciale = True
+            roue = dessiner_roue_jackpot(liste, self.ROUE)
+            self.base = Image.new("RGB", roue.size, FOND)
+            self.base.paste(roue, (0, 0), roue)
+            arc = True          # même mise en scène : longue, tremblante
+        elif arc:
             # roue arc-en-ciel : tous les vrais effets, aux couleurs de l'arc-en-ciel
             # 8 cases CHAOS + une minuscule case SURPRISE (≈ 1,5 %)
             liste = [{"nom": "CHAOS", "type": "arcenciel", "valeur": "", "rarete": "commun"}] * 8 + \
-                    [{"nom": "Surprise !", "type": "surprise", "valeur": "", "rarete": "legendaire"}]
+                    [{"nom": "Surprise !", "type": "surprise", "valeur": "", "rarete": "mythique", "poids": 1}]
             self.roue_speciale = True
-            roue = dessiner_roue_arcenciel(liste, self.ROUE)
+            roue = dessiner_roue_lave(liste, self.ROUE)
             self.base = Image.new("RGB", roue.size, FOND)
             self.base.paste(roue, (0, 0), roue)
         elif min_rang and not dore:
@@ -1151,7 +1293,7 @@ class Appli:
             if modele and min_rang < len(ORDRE_RARETES) - 1:
                 reduite.append({**modele, "rarete": ORDRE_RARETES[min_rang + 1]})
             elif modele:   # roue mythique : la case ultime
-                reduite.append({**modele, "nom": "Arc-en-ciel", "type": "arcenciel", "rarete": "mythique"})
+                reduite.append({**modele, "nom": "Chaos", "type": "arcenciel", "rarete": "mythique"})
             if reduite:
                 liste = alterner(reduite)
                 self.preparer_roue(liste=liste)
@@ -1160,13 +1302,13 @@ class Appli:
         self.liste_tour = liste
         self.en_cours = True
         self.etat.config(text="effets.txt : " + " / ".join(erreurs[:3]) if erreurs else "")
-        self.resultat.config(text="🌈 ROUE ARC-EN-CIEL 🌈" if arc else "✨ ROUE EN OR : tout est x2 ✨" if dore else
+        self.resultat.config(text="💶 ROUE DU JACKPOT 💶" if jackpot else "🔥 ROUE DU CHAOS 🔥" if arc else "✨ ROUE EN OR : tout est x2 ✨" if dore else
                              (f"🔗 COMBO {3 - self.combo_restant - 1}/2…" if combo else
                               (f"⬆ SURENCHÈRE : {RARETES[ORDRE_RARETES[min_rang]][3].lower()} ou mieux…" if min_rang
                                else "La roue tourne…")),
                              fg="#ffd54a" if dore else (RARETES[ORDRE_RARETES[min_rang]][2] if min_rang else CREME))
         n = len(liste)
-        poids = [RARETES[e["rarete"]][0] for e in liste]
+        poids = [poids_de(e) for e in liste]
         if combo:
             # pas d'effet spécial, pas deux fois le même, et jamais deux filtres de couleur
             deja = getattr(self, "combo_tires", [])
@@ -1193,7 +1335,7 @@ class Appli:
     def animer(self):
         debut_frame = time.perf_counter()
         p = min(1.0, (time.time() - self.t0) / self.duree)
-        arc = getattr(self, "mode_arc", False)
+        arc = getattr(self, "mode_arc", False) or getattr(self, "mode_jackpot", False)
         self.angle = (self.depart + self.total * (1 - (1 - p) ** (5 if arc else 3))) % 360
         self.afficher(rapide=p < 1)
         if arc:   # la roue du chaos tremble de plus en plus fort vers la fin
@@ -1205,11 +1347,13 @@ class Appli:
             ecoule = (time.perf_counter() - debut_frame) * 1000
             self.root.after(max(1, int(8 - ecoule)), self.animer)
         else:
-            if getattr(self, "mode_arc", False):
+            if getattr(self, "mode_jackpot", False):
+                self.resultat.config(text=f"💶 {self.liste_tour[self.choix]['nom']} 💶", fg="#ffd54a")
+            elif getattr(self, "mode_arc", False):
                 if self.liste_tour[self.choix]["type"] == "surprise":
                     self.resultat.config(text="🎁 SURPRISE ! 🎁", fg="#ffd54a")
                 else:
-                    self.resultat.config(text="🌈 CHAOS TOTAL 🌈", fg="#ff6fb5")
+                    self.resultat.config(text="🔥 CHAOS TOTAL 🔥", fg="#ff7a1a")
             elif getattr(self, "mode_or", False):
                 e = self.effets_or[self.choix]
                 self.resultat.config(text=f"➜ {etiquette_x2(e)} !", fg="#ffd54a")
@@ -1222,6 +1366,11 @@ class Appli:
 
     def appliquer(self):
         self.en_cours = False
+        if getattr(self, "mode_jackpot", False):
+            self.mode_jackpot = False
+            self.en_cours = False
+            self.gagner_jackpot(int(self.liste_tour[self.choix]["valeur"]))
+            return
         if getattr(self, "mode_arc", False):
             self.mode_arc = False
             self.en_cours = False
@@ -1301,7 +1450,7 @@ class Appli:
                 self.ajouter_temps(nombre(val, 15) * (2 if x2 else 1))
             elif typ == "arcenciel":
                 self.mode_arc = True
-                self.etat.config(text="🌈🌈🌈 SURENCHÈRE ULTIME : LA ROUE ARC-EN-CIEL ! 🌈🌈🌈")
+                self.etat.config(text="🔥🔥🔥 SURENCHÈRE ULTIME : LA ROUE DU CHAOS ! 🔥🔥🔥")
                 self.plus_tard(2000, self.lancer)
             elif typ == "surenchere":
                 chaine = getattr(self, "niveau_surenchere", None)
@@ -1406,8 +1555,22 @@ class Appli:
         self.appliquer()
 
     def surprise_ultime(self):
-        """Case SURPRISE de la roue du chaos (contenu à définir par Quentin)."""
-        self.etat.config(text="🎁 Tu as évité le chaos ! (la surprise arrive bientôt…)")
+        """Case SURPRISE de la roue du chaos : on évite le chaos… et la roue du jackpot se lance."""
+        self.etat.config(text="🎁🎁🎁 SURPRISE ! Tu évites le chaos… et ce n'est pas tout ! 🎁🎁🎁")
+        self.mode_jackpot = True
+        self.plus_tard(3000, self.lancer)
+
+    def gagner_jackpot(self, montant):
+        """Le gros lot : Quentin offre la somme. On la note dans un fichier, comme preuve."""
+        self.resultat.config(text=f"💶 JACKPOT : {montant} € ! 💶", fg="#ffd54a")
+        self.etat.config(text=f"🏆 Quentin t'offre {montant} € ! Fais une capture d'écran 📸")
+        quand = time.strftime("%d/%m/%Y à %H:%M:%S")
+        try:
+            with (DOSSIER / "JACKPOT.txt").open("a", encoding="utf-8") as f:
+                f.write(f"{quand} : JACKPOT de {montant} € gagné sur le PC « {os.environ.get('COMPUTERNAME', '?')} »\n")
+        except OSError:
+            pass
+        journal(f"JACKPOT {montant} €")
         if self.surprise.get():
             self.programmer_surprise(discret=True)
 
@@ -1451,13 +1614,13 @@ class Appli:
             reste = fin - time.time()
             if reste <= 0:
                 tout_annuler()
-                self.resultat.config(text="🌈 Tu as survécu au chaos !", fg="#ff6fb5")
+                self.resultat.config(text="🔥 Tu as survécu au chaos !", fg="#ff7a1a")
                 self.etat.config(text="Tout est revenu à la normale. Respect.")
                 if self.surprise.get():
                     self.programmer_surprise(discret=True)
                 return
             faits = [action() for _ in range(random.choice((1, 1, 2)))]
-            self.resultat.config(text=f"🌈 CHAOS TOTAL 🌈  {int(reste) // 60}:{int(reste) % 60:02d}", fg="#ff6fb5")
+            self.resultat.config(text=f"🔥 CHAOS TOTAL 🔥  {int(reste) // 60}:{int(reste) % 60:02d}", fg="#ff7a1a")
             self.etat.config(text="  ·  ".join(faits))
             self.plus_tard(random.uniform(3, 6) * 1000, tic)
 
@@ -1612,6 +1775,7 @@ class Appli:
         if not silencieux:
             self.mode_or = False
             self.mode_arc = False
+            self.mode_jackpot = False
             self.niveau_surenchere = None
             self.min_rang = 0
             self.survie = {}
