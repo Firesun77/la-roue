@@ -471,8 +471,8 @@ TYPES_LONGS = {
     "video_debut": (lambda v: video_on(v, False), video_off),
 }
 TYPES_COURTS = {"klaxon", "jumpscare", "message", "piege", "rien", "voix", "double", "relance", "combo", "temps",
-                "rafale", "poison"}
-SPECIAUX = {"double", "relance", "combo"}   # relancent la roue : jamais tirés pendant un combo
+                "rafale", "poison", "surenchere"}
+SPECIAUX = {"double", "relance", "combo", "surenchere"}   # relancent la roue : jamais tirés pendant un combo
 
 
 FILTRES = {"gris", "negatif", "sepia", "nocturne", "cave", "daltonien", "sature"}
@@ -535,6 +535,8 @@ EFFETS_PAR_DEFAUT = """\
 #   relance       relance gratuite : la roue repart toute seule
 #   temps         ajoute du temps à la session en cours (valeur = minutes, ex. 15)
 #   rafale        plusieurs mini effets à la suite, 20 à 40 s chacun
+#   surenchere    la roue repart avec seulement la rareté de l'effet d'avant ET au-dessus
+#                 (si l'effet d'avant était commun : simple relance)
 #   poison        CHOIX DU POISON : 2 effets (surtout petits) proposés, 10 s pour cliquer, sinon le pire
 #
 # VERSION MINI : ajoute « duree=30 » à un effet long pour qu'il s'arrête tout seul après 30 s
@@ -651,6 +653,9 @@ def alterner(effets):
 
 
 SANS_ACCENT = str.maketrans("éèêëÉÈ", "eeeeee")
+
+
+ORDRE_RARETES = list(RARETES)   # commun, rare, epique, legendaire, mythique
 
 
 def angles(effets):
@@ -941,11 +946,12 @@ class Appli:
         if self.force.get() not in noms:
             self.force.set("Aucun (hasard)")
 
-    def preparer_roue(self, dore=False):
-        if not dore:
+    def preparer_roue(self, dore=False, liste=None):
+        if not dore and liste is None:
             self.remplir_menu_force()
         self.roue_doree = dore
-        roue = dessiner_roue(self.effets_or if dore else self.effets, self.ROUE, dore)
+        self.roue_speciale = liste is not None        # roue réduite (surenchère) : à redessiner ensuite
+        roue = dessiner_roue(liste if liste is not None else (self.effets_or if dore else self.effets), self.ROUE, dore)
         self.base = Image.new("RGB", roue.size, FOND)   # image opaque : rotation et affichage plus rapides
         self.base.paste(roue, (0, 0), roue)
         if self.img_roue is None:
@@ -999,14 +1005,25 @@ class Appli:
             self.effets_or = [e for e in effets if e["type"] in X2_OK] or [{"nom": "Sauvé", "type": "rien",
                                                                              "valeur": "", "rarete": "commun"}]
             self.preparer_roue(dore=True)
-        elif getattr(self, "roue_doree", False):
-            self.preparer_roue()
+        min_rang = getattr(self, "min_rang", 0)
+        self.min_rang = 0
         liste = self.effets_or if dore else effets
+        if min_rang and not dore:
+            # surenchère : seulement la rareté de l'effet précédent et au-dessus
+            reduite = [e for e in effets if ORDRE_RARETES.index(e["rarete"]) >= min_rang and e["type"] != "surenchere"]
+            if reduite:
+                liste = reduite
+                self.preparer_roue(liste=liste)
+        elif getattr(self, "roue_doree", False) or getattr(self, "roue_speciale", False):
+            self.preparer_roue()
+        self.liste_tour = liste
         self.en_cours = True
         self.etat.config(text="effets.txt : " + " / ".join(erreurs[:3]) if erreurs else "")
         self.resultat.config(text="✨ ROUE EN OR : tout est x2 ✨" if dore else
-                             (f"🔗 COMBO {3 - self.combo_restant - 1}/2…" if combo else "La roue tourne…"),
-                             fg="#ffd54a" if dore else CREME)
+                             (f"🔗 COMBO {3 - self.combo_restant - 1}/2…" if combo else
+                              (f"⬆ SURENCHÈRE : {RARETES[ORDRE_RARETES[min_rang]][3].lower()} ou mieux…" if min_rang
+                               else "La roue tourne…")),
+                             fg="#ffd54a" if dore else (RARETES[ORDRE_RARETES[min_rang]][2] if min_rang else CREME))
         n = len(liste)
         poids = [RARETES[e["rarete"]][0] for e in liste]
         if combo:
@@ -1046,7 +1063,7 @@ class Appli:
                 e = self.effets_or[self.choix]
                 self.resultat.config(text=f"➜ {etiquette_x2(e)} !", fg="#ffd54a")
             else:
-                e = self.effets[self.choix]
+                e = self.liste_tour[self.choix]
                 _, _, coul, texte = RARETES[e["rarete"]]
                 self.resultat.config(text=f"➜ {e['nom']}" + ("" if e["rarete"] == "commun" else f"  ·  {texte} !"),
                                      fg=coul)
@@ -1056,8 +1073,11 @@ class Appli:
         self.en_cours = False
         x2 = getattr(self, "mode_or", False)
         self.mode_or = False
-        e = (self.effets_or if x2 else self.effets)[self.choix]
+        e = (self.effets_or if x2 else getattr(self, "liste_tour", self.effets))[self.choix]
         typ, val = e["type"], e["valeur"]
+        precedent = getattr(self, "dernier_rang", 0)
+        if typ not in SPECIAUX and typ != "poison":
+            self.dernier_rang = ORDRE_RARETES.index(e["rarete"])   # pour une future surenchère
         try:
             if typ.startswith("video"):
                 video_on(val, typ == "video", VIDEO_MAX * (2 if x2 else 1), e.get("volume", 100))
@@ -1117,6 +1137,12 @@ class Appli:
                 self.choix_du_poison()
             elif typ == "temps":
                 self.ajouter_temps(nombre(val, 15) * (2 if x2 else 1))
+            elif typ == "surenchere":
+                self.min_rang = precedent
+                cran = RARETES[ORDRE_RARETES[precedent]][3].lower()
+                self.etat.config(text=f"⬆ SURENCHÈRE : la roue repart, {cran} ou mieux !" if precedent
+                                 else "⬆ Surenchère : l'effet d'avant était commun, simple relance !")
+                self.plus_tard(1600, self.lancer)
             elif typ == "relance":
                 self.etat.config(text="🔄 Relance gratuite !")
                 self.plus_tard(1500, self.lancer)
@@ -1199,6 +1225,7 @@ class Appli:
             return
         self.fermer_poison()
         self.mode_or = False
+        self.liste_tour = self.effets
         self.choix = self.effets.index(e)
         _, _, coul, texte = RARETES[e["rarete"]]
         self.resultat.config(text=f"☠ {e['nom']}" + ("" if e["rarete"] == "commun" else f"  ·  {texte} !"), fg=coul)

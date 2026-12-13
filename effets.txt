@@ -35,6 +35,8 @@
 #   relance       relance gratuite : la roue repart toute seule
 #   temps         ajoute du temps à la session en cours (valeur = minutes, ex. 15)
 #   rafale        plusieurs mini effets à la suite, 20 à 40 s chacun
+#   surenchere    la roue repart avec seulement la rareté de l'effet d'avant ET au-dessus
+#                 (si l'effet d'avant était commun : simple relance)
 #   poison        CHOIX DU POISON : 2 effets (surtout petits) proposés, 10 s pour cliquer, sinon le pire
 #
 # VERSION MINI : ajoute « duree=30 » à un effet long pour qu'il s'arrête tout seul après 30 s
@@ -76,3 +78,4 @@ Flash noir et blanc ; gris ; duree=30 ; commun
 Mini clics inversés ; clics ; duree=20 ; commun
 Rafale ; rafale ; epique
 Choix du poison ; poison ; commun
+Surenchère ; surenchere ; commun
