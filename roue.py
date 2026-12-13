@@ -1278,9 +1278,10 @@ class Appli:
             arc = True          # même mise en scène : longue, tremblante
         elif arc:
             # roue arc-en-ciel : tous les vrais effets, aux couleurs de l'arc-en-ciel
-            # 8 cases CHAOS + une minuscule case SURPRISE (≈ 1,5 %)
-            liste = [{"nom": "CHAOS", "type": "arcenciel", "valeur": "", "rarete": "commun"}] * 8 + \
-                    [{"nom": "Surprise !", "type": "surprise", "valeur": "", "rarete": "mythique", "poids": 1}]
+            # 8 cases CHAOS + une minuscule case SURPRISE (≈ 0,8 %)… sauf si la chaîne vient d'un effet forcé
+            liste = [{"nom": "CHAOS", "type": "arcenciel", "valeur": "", "rarete": "commun"}] * 8
+            if not getattr(self, "triche", False):
+                liste = liste + [{"nom": "Surprise !", "type": "surprise", "valeur": "", "rarete": "mythique", "poids": 1}]
             self.roue_speciale = True
             roue = dessiner_roue_lave(liste, self.ROUE)
             self.base = Image.new("RGB", roue.size, FOND)
@@ -1319,8 +1320,10 @@ class Appli:
                 poids = [1 if e["type"] not in SPECIAUX else 0 for e in liste] or [1] * n
         self.choix = random.choices(range(n), weights=poids)[0]
         forces = [i for i, e in enumerate(liste) if e["nom"] == self.force.get()]
-        if forces and not dore and not combo:
-            self.choix = forces[0]  # mode test : effet forcé
+        normale = not (dore or combo or arc or jackpot or min_rang or getattr(self, "niveau_surenchere", None) is not None)
+        if forces and normale:
+            self.choix = forces[0]  # mode test : effet forcé (seulement sur la roue normale)
+            self.triche = True      # tout ce qui découle d'un forçage ne pourra jamais mener à la Surprise
         a0, ext = angles(liste)[self.choix]
         # point d'arrêt n'importe où dans la part (comme une vraie roue) : parfois à un cheveu du voisin
         marge = min(0.03, 0.6 / max(ext, 1))     # juste assez pour que la flèche ne tombe pas pile sur la ligne
@@ -1387,6 +1390,8 @@ class Appli:
         precedent = getattr(self, "dernier_rang", 0)
         if typ != "surenchere":
             self.niveau_surenchere = None          # la chaîne de surenchères s'arrête
+        if typ not in SPECIAUX:
+            self.triche = False                    # chaîne terminée : le prochain tour repart « propre »
         if typ not in SPECIAUX and typ != "poison":
             self.dernier_rang = ORDRE_RARETES.index(e["rarete"])   # pour une future surenchère
         try:
