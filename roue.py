@@ -36,13 +36,15 @@ FICHIER_EFFETS = DOSSIER / "effets.txt"
 FICHIER_FENETRE = DOSSIER / "fenetre.txt"
 FICHIER_PERSO = DOSSIER / "perso.txt"         # réglages propres à ce PC (volumes…), jamais mis à jour
 FICHIER_SURPRISE = DOSSIER / "surprise.txt"   # se souvient si le mode surprise était coché
+FICHIER_RESTE = DOSSIER / "session-restante.txt"  # temps restant d'une session arrêtée avant la fin
 FICHIER_LOG = DOSSIER / "log-video.txt"   # journal des vidéos, pour comprendre un problème
 CACHE = DOSSIER / "cache"                 # son des vidéos, récupéré une seule fois puis lu en local
 
 SURPRISE_MIN = 3   # mode surprise : délai minimum entre deux roues (minutes)
 SURPRISE_MAX = 10  # mode surprise : délai maximum (minutes)
 # durée d'une session de mode surprise (0 = illimitée) ; les effets « temps » la prolongent
-SESSIONS = [("Illimitée", 0), ("30 min", 30), ("1 h", 60), ("1 h 30", 90), ("2 h", 120), ("3 h", 180)]
+SESSIONS = [("Illimitée", 0), ("15 min", 15), ("30 min", 30), ("45 min", 45), ("1 h", 60), ("1 h 30", 90),
+            ("2 h", 120), ("2 h 30", 150), ("3 h", 180), ("4 h", 240)]
 VIDEO_MAX = 30     # une vidéo s'arrête toute seule au bout de ce temps (minutes)
 
 # Couleurs de la fenêtre
@@ -184,7 +186,7 @@ def filtre_off():
 # ---- Voix (voix neuronale Microsoft « Denise » via edge-tts, secours : voix Windows) ----
 VOIX = "fr-FR-DeniseNeural"        # autres : fr-FR-HenriNeural, fr-FR-RemyMultilingualNeural
 VOIX_VITESSE = "+25%"               # plus rapide que la normale
-VOIX_VOLUME = "-40%"                # moins forte
+VOIX_VOLUME = "-20%"                # un peu en dessous du volume normal
 DOSSIER_VOIX = DOSSIER / "voix"     # chaque phrase n'est générée qu'une fois
 
 
@@ -401,11 +403,12 @@ def _video_thread(lien, hasard, gen, minutes=VIDEO_MAX, volume=100):
         return
     if gen != generation:
         return
-    cmd = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "warning"]
+    cmd = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "warning"]   # jouée une fois, jamais en boucle
     if volume != 100:
         cmd += ["-af", f"volume={volume / 100:.2f}"]   # volume propre à cette vidéo (vol=250 dans effets.txt)
     duree = info.get("duration") or 0
-    debut = int(random.uniform(0, duree - 60)) if hasard and duree > 120 else 0
+    # départ au hasard, mais assez tôt pour que la vidéo puisse jouer toute sa durée prévue
+    debut = int(random.uniform(0, duree - minutes * 60)) if hasard and duree > minutes * 60 + 60 else 0
     if debut:
         cmd += ["-ss", str(debut)]
     journal(f"ffplay lancé à {debut} s")
@@ -1158,17 +1161,20 @@ class Appli:
         tk.Label(ligne_surprise, text="   Session :", bg=FOND, fg=CREME,
                  font=("Bahnschrift", 10, "bold")).pack(side="left")
         self.duree_session = tk.StringVar(value="1 h")
-        menu = tk.OptionMenu(ligne_surprise, self.duree_session, *[n for n, _ in SESSIONS])
+        self.nb_roues = 0
+        menu = self.menu_session = tk.OptionMenu(ligne_surprise, self.duree_session, *[n for n, _ in SESSIONS])
         menu.config(bg=FOND2, fg=CREME, activebackground="#272b36", activeforeground=CREME,
                     highlightthickness=0, bd=0, relief="flat", font=("Bahnschrift", 10), cursor="hand2")
         menu["menu"].config(bg=FOND2, fg=CREME, activebackground=OR, font=("Bahnschrift", 10))
         menu.pack(side="left", padx=(4, 0))
+        self.remplir_menu_session()
         try:
             morceaux = FICHIER_SURPRISE.read_text().split()
             fin = float(morceaux[1]) if len(morceaux) > 1 else 0
             if morceaux and morceaux[0] == "1" and (fin == 0 or fin > time.time()):
                 self.surprise.set(True)
                 self.fin_session = fin or None          # on reprend la session là où elle en était
+                self.nb_roues = int(morceaux[2]) if len(morceaux) > 2 else 0
                 self.root.after(500, lambda: self.programmer_surprise())
         except (OSError, ValueError):
             pass
@@ -1304,6 +1310,9 @@ class Appli:
         elif not dore and (getattr(self, "roue_doree", False) or getattr(self, "roue_speciale", False)):
             self.preparer_roue()    # retour à la roue normale (sans écraser la roue en or qu'on vient de dessiner)
         self.liste_tour = liste
+        if self.surprise.get():
+            self.nb_roues += 1
+            self.sauver_surprise()
         self.en_cours = True
         self.etat.config(text="effets.txt : " + " / ".join(erreurs[:3]) if erreurs else "")
         self.resultat.config(text="💶 ROUE DU JACKPOT 💶" if jackpot else "🔥 ROUE DU CHAOS 🔥" if arc else "✨ ROUE EN OR : tout est x2 ✨" if dore else
@@ -1722,19 +1731,56 @@ class Appli:
                     self.programmer_surprise(discret=True)
         self.root.after(100, self.boucle)
 
+    def lire_reste(self):
+        """(secondes restantes, roues déjà lancées) de la dernière session arrêtée avant la fin."""
+        try:
+            sec, nb = FICHIER_RESTE.read_text().split()
+            return float(sec), int(nb)
+        except (OSError, ValueError):
+            return 0, 0
+
+    def remplir_menu_session(self):
+        menu = self.menu_session["menu"]
+        menu.delete(0, "end")
+        reste, _ = self.lire_reste()
+        noms = [n for n, _ in SESSIONS]
+        if reste > 60:
+            h, r = divmod(int(reste), 3600)
+            noms.insert(0, f"Reprendre ({h} h {r // 60:02d})" if h else f"Reprendre ({r // 60} min)")
+        for n in noms:
+            menu.add_command(label=n, command=lambda n=n: self.duree_session.set(n))
+        if self.duree_session.get().startswith("Reprendre") and reste <= 60:
+            self.duree_session.set("1 h")
+
     def basculer_surprise(self):
-        """Case cochée : nouvelle session de la durée choisie. Décochée : fin de la session."""
+        """Case cochée : nouvelle session (ou reprise). Décochée : fin de la session (le temps restant est gardé)."""
         if self.surprise.get():
-            minutes = dict(SESSIONS).get(self.duree_session.get(), 0)
-            self.fin_session = time.time() + minutes * 60 if minutes else None
+            if self.duree_session.get().startswith("Reprendre"):
+                reste, nb = self.lire_reste()
+                self.fin_session = time.time() + reste
+                self.nb_roues = nb
+                FICHIER_RESTE.unlink(missing_ok=True)
+                self.duree_session.set("1 h")
+                self.remplir_menu_session()
+            else:
+                minutes = dict(SESSIONS).get(self.duree_session.get(), 0)
+                self.fin_session = time.time() + minutes * 60 if minutes else None
+                self.nb_roues = 0
         else:
+            if self.fin_session and self.fin_session - time.time() > 60:
+                # session arrêtée avant la fin : on garde le temps restant (+15 min, +2 h… compris)
+                try:
+                    FICHIER_RESTE.write_text(f"{self.fin_session - time.time():.0f} {self.nb_roues}")
+                except OSError:
+                    pass
+                self.remplir_menu_session()
             self.fin_session = None
             self.chrono.config(text="")
         self.programmer_surprise()
 
     def sauver_surprise(self):
         try:
-            FICHIER_SURPRISE.write_text(f"{1 if self.surprise.get() else 0} {self.fin_session or 0}")
+            FICHIER_SURPRISE.write_text(f"{1 if self.surprise.get() else 0} {self.fin_session or 0} {self.nb_roues}")
         except OSError:
             pass
 
@@ -1748,14 +1794,19 @@ class Appli:
         self.etat.config(text=f"⏳ +{ajout} de roue ! 😈")
 
     def surveiller_session(self):
-        if not (self.surprise.get() and self.fin_session):
+        if not self.surprise.get():
             if self.chrono.cget("text"):
                 self.chrono.config(text="")
+            return
+        compteur = f"🎡 {self.nb_roues} roue{'s' if self.nb_roues > 1 else ''}"
+        if not self.fin_session:
+            self.chrono.config(text=compteur)
             return
         reste = self.fin_session - time.time()
         if reste > 0:
             h, r = divmod(int(reste), 3600)
-            self.chrono.config(text=f"⏳ Session : {h}:{r // 60:02d}:{r % 60:02d}" if h else f"⏳ Session : {r // 60:02d}:{r % 60:02d}")
+            temps = f"{h}:{r // 60:02d}:{r % 60:02d}" if h else f"{r // 60:02d}:{r % 60:02d}"
+            self.chrono.config(text=f"⏳ Session : {temps}    ·    {compteur}")
             return
         # fin de la session : on arrête tout
         self.surprise.set(False)
@@ -1765,7 +1816,10 @@ class Appli:
         self.panique(silencieux=True)
         self.chrono.config(text="")
         self.resultat.config(text="🏁 Session terminée !", fg="#ffd54a")
-        self.etat.config(text="Tous les effets sont annulés. Bien joué 👏")
+        self.etat.config(text=f"{self.nb_roues} roues lancées. Tous les effets sont annulés. Bien joué 👏")
+        FICHIER_RESTE.unlink(missing_ok=True)
+        self.remplir_menu_session()
+        jouer_son("victoire")
 
     def programmer_surprise(self, discret=False):
         self.sauver_surprise()
