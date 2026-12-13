@@ -537,6 +537,7 @@ EFFETS_PAR_DEFAUT = """\
 #   rafale        plusieurs mini effets à la suite, 20 à 40 s chacun
 #   surenchere    la roue repart avec seulement la rareté de l'effet d'avant ET au-dessus
 #                 (si l'effet d'avant était commun : simple relance)
+#                 si elle retombe pendant la surenchère, la roue monte d'un cran (rare -> épique -> …)
 #   poison        CHOIX DU POISON : 2 effets (surtout petits) proposés, 10 s pour cliquer, sinon le pire
 #
 # VERSION MINI : ajoute « duree=30 » à un effet long pour qu'il s'arrête tout seul après 30 s
@@ -1009,10 +1010,14 @@ class Appli:
         self.min_rang = 0
         liste = self.effets_or if dore else effets
         if min_rang and not dore:
-            # surenchère : seulement la rareté de l'effet précédent et au-dessus
+            # surenchère : seulement la rareté de l'effet précédent et au-dessus…
             reduite = [e for e in effets if ORDRE_RARETES.index(e["rarete"]) >= min_rang and e["type"] != "surenchere"]
+            # …plus une Surenchère, un cran plus rare que la roue : si elle retombe, la roue monte encore
+            modele = next((e for e in effets if e["type"] == "surenchere"), None)
+            if modele and min_rang < len(ORDRE_RARETES) - 1:
+                reduite.append({**modele, "rarete": ORDRE_RARETES[min_rang + 1]})
             if reduite:
-                liste = reduite
+                liste = alterner(reduite)
                 self.preparer_roue(liste=liste)
         elif getattr(self, "roue_doree", False) or getattr(self, "roue_speciale", False):
             self.preparer_roue()
@@ -1076,6 +1081,8 @@ class Appli:
         e = (self.effets_or if x2 else getattr(self, "liste_tour", self.effets))[self.choix]
         typ, val = e["type"], e["valeur"]
         precedent = getattr(self, "dernier_rang", 0)
+        if typ != "surenchere":
+            self.niveau_surenchere = None          # la chaîne de surenchères s'arrête
         if typ not in SPECIAUX and typ != "poison":
             self.dernier_rang = ORDRE_RARETES.index(e["rarete"])   # pour une future surenchère
         try:
@@ -1138,10 +1145,18 @@ class Appli:
             elif typ == "temps":
                 self.ajouter_temps(nombre(val, 15) * (2 if x2 else 1))
             elif typ == "surenchere":
-                self.min_rang = precedent
-                cran = RARETES[ORDRE_RARETES[precedent]][3].lower()
-                self.etat.config(text=f"⬆ SURENCHÈRE : la roue repart, {cran} ou mieux !" if precedent
-                                 else "⬆ Surenchère : l'effet d'avant était commun, simple relance !")
+                chaine = getattr(self, "niveau_surenchere", None)
+                # 1re surenchère : rareté de l'effet d'avant ; si elle retombe pendant la surenchère : un cran au-dessus
+                niveau = precedent if chaine is None else min(chaine + 1, len(ORDRE_RARETES) - 1)
+                self.niveau_surenchere = niveau
+                self.min_rang = niveau
+                cran = RARETES[ORDRE_RARETES[niveau]][3].lower()
+                if chaine is not None:
+                    self.etat.config(text=f"⬆⬆ ENCORE UNE SURENCHÈRE ! La roue monte : {cran} ou mieux !")
+                elif niveau:
+                    self.etat.config(text=f"⬆ SURENCHÈRE : la roue repart, {cran} ou mieux !")
+                else:
+                    self.etat.config(text="⬆ Surenchère : l'effet d'avant était commun, simple relance !")
                 self.plus_tard(1600, self.lancer)
             elif typ == "relance":
                 self.etat.config(text="🔄 Relance gratuite !")
@@ -1379,6 +1394,8 @@ class Appli:
     def panique(self, silencieux=False, garder_video=False, garder=()):
         if not silencieux:
             self.mode_or = False
+            self.niveau_surenchere = None
+            self.min_rang = 0
             self.survie = {}
             self.combo_restant = 0
         for m in self.minuteurs:
