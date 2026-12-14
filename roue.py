@@ -1541,40 +1541,53 @@ class Appli:
 
     @staticmethod
     def mesurer_cercle_vide(img):
-        """Rayon (en pixels de l'image) du cercle sombre au centre de l'image, ou None s'il n'y en a pas."""
+        """Cercle noir dessiné dans l'image pour la roue : (centre x, centre y, rayon) en pixels de l'image,
+        ajusté précisément sur son bord (moindres carrés). None si l'image n'a pas de cercle vide au centre."""
         from PIL import ImageFilter
-        p = img.convert("L").resize((img.width // 4, img.height // 4)).filter(ImageFilter.GaussianBlur(1))
+        p = img.convert("L").resize((img.width // 2, img.height // 2)).filter(ImageFilter.GaussianBlur(1))
         W, H = p.size
-        cx, cy = W / 2, H / 2
-        if p.getpixel((int(cx), int(cy))) > 40:
-            return None                               # le centre n'est pas sombre : pas de cercle prévu pour la roue
-        rayons = []
-        for i in range(36):
-            a = i * 2 * math.pi / 36
-            r = 5
+        if p.getpixel((W // 2, H // 2)) > 30:
+            return None
+        pts = []
+        for i in range(72):
+            a = i * 2 * math.pi / 72
+            r = 10
             while True:
-                x, y = cx + math.cos(a) * r, cy + math.sin(a) * r
+                x, y = W / 2 + math.cos(a) * r, H / 2 + math.sin(a) * r
                 if not (0 <= x < W and 0 <= y < H):
                     break
-                if p.getpixel((int(x), int(y))) > 45:
-                    rayons.append(r * 4)
+                if p.getpixel((int(x), int(y))) > 25:
+                    pts.append((x * 2, y * 2))
                     break
                 r += 1
-        if len(rayons) < 12:
+        if len(pts) < 24:
             return None
-        rayons.sort()
-        return rayons[len(rayons) // 6]               # presque le plus petit : on ne mord pas sur le contour
+        n = len(pts)
+        mx, my = sum(x for x, _ in pts) / n, sum(y for _, y in pts) / n
+        u = [x - mx for x, _ in pts]
+        v = [y - my for _, y in pts]
+        suu, svv, suv = sum(a * a for a in u), sum(b * b for b in v), sum(a * b for a, b in zip(u, v))
+        suuu, svvv = sum(a ** 3 for a in u), sum(b ** 3 for b in v)
+        suvv, svuu = sum(a * b * b for a, b in zip(u, v)), sum(b * a * a for a, b in zip(u, v))
+        det = suu * svv - suv ** 2
+        if not det:
+            return None
+        uc = (0.5 * (suuu + suvv) * svv - 0.5 * (svvv + svuu) * suv) / det
+        vc = (0.5 * (svvv + svuu) * suu - 0.5 * (suuu + suvv) * suv) / det
+        return mx + uc, my + vc, math.sqrt(uc * uc + vc * vc + (suu + svv) / n)
 
     def composer_fond(self, L, H, centre):
-        """L'image remplit la fenêtre. Faite avec le gabarit, elle tombe pile autour de la roue ; sinon, son milieu
-        est placé sur le centre de la roue (là où les images générées mettent leur cercle)."""
+        """L'image remplit la fenêtre. Si elle a un cercle noir prévu pour la roue, on la met à l'échelle et on la
+        décale pour que ce cercle épouse exactement le bord de la roue. Sinon, son milieu va sur la roue."""
         src = self.source_fond
         e = max(L / src.width, H / src.height)
-        if self.rayon_vide:                     # cercle vide dessiné dans l'image : la roue doit tenir dedans
-            e = min(max(e, (self.ROUE / 2 + 12) / self.rayon_vide), e * 1.5)
+        cx_img, cy_img = src.width / 2, src.height / 2
+        if self.rayon_vide:
+            cx_img, cy_img, r = self.rayon_vide
+            e = min(max(e, (self.ROUE / 2 + 1) / r), e * 1.6)
         w, h = round(src.width * e), round(src.height * e)
-        x0 = int(min(max(w / 2 - centre[0], 0), w - L))
-        y0 = int(min(max(h / 2 - centre[1], 0), h - H))
+        x0 = int(min(max(cx_img * e - centre[0], 0), w - L))
+        y0 = int(min(max(cy_img * e - centre[1], 0), h - H))
         return src.resize((w, h), Image.LANCZOS).crop((x0, y0, x0 + L, y0 + H))
 
     @staticmethod
