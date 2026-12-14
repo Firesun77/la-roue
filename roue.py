@@ -1530,7 +1530,6 @@ class Appli:
             images = sorted(f.name for f in DOSSIER_MES_FONDS.iterdir()
                             if f.suffix.lower() in FORMATS_FOND and not f.name.lower().startswith("gabarit"))
             fonds.add_separator()
-            fonds.add_command(label="Mes fonds (test, toi seul)", state="disabled")
             for nom in images:
                 chemin = f"mes-fonds/{nom}"
                 fonds.add_command(label=("✔  " if chemin == actuel else "     ") + nom.rsplit(".", 1)[0],
