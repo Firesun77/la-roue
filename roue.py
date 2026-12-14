@@ -97,7 +97,7 @@ FOND2 = "#1c1f27"     # boutons secondaires
 OR = "#ff5a5f"        # couleur d'accent (corail)
 CREME = "#f2f3f7"     # texte clair
 SOMBRE = "#0b0c10"
-THEME = {"accent": OR, "contour": FOND2, "bord": "classique", "bouton": FOND2}   # couleurs adaptées au fond
+THEME = {"accent": OR, "contour": FOND2, "bord": "classique", "bouton": FOND2, "accent2": OR}  # couleurs du fond
 BORDS = [("classique", "Classique"), ("vegetal", "Végétal (lianes et feuilles)"),
          ("runes", "Runes (pierre gravée)"), ("cristaux", "Cristaux")]
 MARGE_ROUE = 95          # marge à gauche et à droite de la roue (place pour le décor des fonds) : fenêtre de 660 px
@@ -1328,10 +1328,20 @@ class Appli:
         self.surprise = tk.BooleanVar(value=False)
         ligne_surprise = tk.Label(self.root, bg=FOND)
         ligne_surprise.pack(pady=(4, 2))
-        tk.Checkbutton(ligne_surprise, text=f"Mode surprise ({SURPRISE_MIN} à {SURPRISE_MAX} min)",
-                       variable=self.surprise, command=self.basculer_surprise, bg=FOND, fg=CREME,
-                       selectcolor=FOND2, activebackground=FOND, activeforeground=OR,
-                       font=("Bahnschrift", 10, "bold"), cursor="hand2").pack(side="left")
+        self.case_surprise = tk.Label(ligne_surprise, bg=FOND, fg=CREME, cursor="hand2",
+                                      font=("Bahnschrift", 10, "bold"))
+        self.case_surprise.pack(side="left")
+
+        def cocher(_=None):
+            self.surprise.set(not self.surprise.get())
+            self.basculer_surprise()
+
+        def montrer(*_):
+            self.case_surprise.config(text=("☑" if self.surprise.get() else "☐")
+                                      + f" Mode surprise ({SURPRISE_MIN} à {SURPRISE_MAX} min)")
+        self.case_surprise.bind("<Button-1>", cocher)
+        self.surprise.trace_add("write", montrer)
+        montrer()
         tk.Label(ligne_surprise, text="   Session :", bg=FOND, fg=CREME,
                  font=("Bahnschrift", 10, "bold")).pack(side="left")
         self.duree_session = tk.StringVar(value="1 h")
@@ -1396,8 +1406,15 @@ class Appli:
                      padx=26 if gros else 16, pady=9 if gros else 11)
         b.opaque = True                               # les boutons gardent leur couleur sur un fond d'image
         b.bind("<Button-1>", lambda e: action())
-        b.bind("<Enter>", lambda e: b.config(bg=eclaircir(THEME["accent"]) if gros else eclaircir(THEME["bouton"], 0.1)))
-        b.bind("<Leave>", lambda e: b.config(bg=THEME["accent"] if gros else THEME["bouton"]))
+        def survol(actif):
+            if self.source_fond is not None and getattr(b, "img_normal", None):
+                b.config(image=b.img_survol if actif else b.img_normal)
+            elif gros:
+                b.config(bg=eclaircir(THEME["accent"]) if actif else THEME["accent"])
+            else:
+                b.config(bg=eclaircir(THEME["bouton"], 0.1) if actif else THEME["bouton"])
+        b.bind("<Enter>", lambda e: survol(True))
+        b.bind("<Leave>", lambda e: survol(False))
         if gros:
             self.boutons_accent = getattr(self, "boutons_accent", []) + [b]
         else:
@@ -1609,7 +1626,21 @@ class Appli:
         accent = colorsys.hsv_to_rgb(h, min(1, sat * 1.15), max(0.85, v))
         contour = colorsys.hsv_to_rgb(h, min(0.5, sat * 0.6), 0.16)
         hexa = lambda c: "#%02x%02x%02x" % tuple(int(x * 255) for x in c)
-        return hexa(accent), hexa(contour)
+        # 2e couleur : la teinte vive la plus présente, assez éloignée de la 1re (ex. Valorant : orange + turquoise)
+        accent2 = accent
+        if len(vifs) > len(pixels) * 0.02:
+            cases = [0.0] * 12
+            for (hh, ss, vv), _ in vifs:
+                cases[int(hh * 12) % 12] += ss * vv
+            principale = int(h * 12) % 12
+            loin = [i for i in range(12) if min(abs(i - principale), 12 - abs(i - principale)) >= 3]
+            meilleure = max(loin, key=lambda i: cases[i]) if loin else None
+            if meilleure is not None and cases[meilleure] > sum(cases) * 0.12:
+                sel = [p for (hh, _, _), p in vifs if int(hh * 12) % 12 == meilleure]
+                m2 = [sum(p[i] for p in sel) / len(sel) for i in range(3)]
+                h2, s2, v2 = colorsys.rgb_to_hsv(*(x / 255 for x in m2))
+                accent2 = colorsys.hsv_to_rgb(h2, min(1, s2 * 1.15), max(0.85, v2))
+        return hexa(accent), hexa(contour), hexa(accent2)
 
     def choisir_fond(self, nom, sauver=True):
         """Image de fond de TOUTE la fenêtre ; la roue, la flèche et le bouton LANCER prennent ses couleurs."""
@@ -1626,13 +1657,13 @@ class Appli:
                 # on n'assombrit que les images claires : une image déjà sombre reste telle quelle
                 self.source_fond = ImageEnhance.Brightness(img).enhance(min(1.0, max(0.55, 70 / max(moyenne, 1))))
                 self.nom_fond = nom
-                THEME["accent"], THEME["contour"] = self.couleurs_du_fond(self.source_fond)
+                THEME["accent"], THEME["contour"], THEME["accent2"] = self.couleurs_du_fond(self.source_fond)
                 self.rayon_vide = self.mesurer_cercle_vide(self.source_fond)
             except (OSError, ValueError, KeyError):
                 if sauver:
                     self.etat.config(text=f"🖼 Impossible d'ouvrir l'image « {nom} »")
         if self.source_fond is None:
-            THEME["accent"], THEME["contour"] = OR, FOND2
+            THEME["accent"], THEME["contour"], THEME["accent2"] = OR, FOND2, OR
         if sauver:
             self.sauver_reglage("fond", self.nom_fond)
         # couleurs : flèche, bouton LANCER, roue
@@ -1664,6 +1695,28 @@ class Appli:
             yield from self.widgets_a_habiller(w)
 
     @staticmethod
+    def fondu_bords(masque, marge):
+        """Masque ramené à zéro sur les bords : un effet ne se coupe jamais net au bord de sa zone."""
+        w, h = masque.size
+        bords = Image.new("L", (w, h), 0)
+        d = ImageDraw.Draw(bords)
+        for i in range(marge):
+            d.rectangle((i, i, w - 1 - i, h - 1 - i), outline=int(255 * (i + 1) / marge))
+        d.rectangle((marge, marge, w - 1 - marge, h - 1 - marge), fill=255)
+        return ImageChops.multiply(masque, bords)
+
+    @staticmethod
+    def vitre(img, couleur, force, bord):
+        """Bouton en verre : le fond derrière, teinté de la couleur, coins arrondis et liseré fin."""
+        w, h = img.size
+        teinte = Image.new("RGB", (w, h), melanger(couleur, couleur, 0))
+        forme = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(forme).rounded_rectangle((0, 0, w - 1, h - 1), radius=6, fill=int(255 * force))
+        out = Image.composite(teinte, img.convert("RGB"), forme)
+        ImageDraw.Draw(out).rounded_rectangle((0, 0, w - 1, h - 1), radius=6, outline=melanger(bord, bord, 0), width=1)
+        return out
+
+    @staticmethod
     def halo_sombre(img, force=0.55):
         """Assombrit doucement le milieu (là où est le texte), sans bord visible : le texte ressort."""
         from PIL import ImageFilter
@@ -1671,6 +1724,7 @@ class Appli:
         masque = Image.new("L", (w, h), 0)
         ImageDraw.Draw(masque).ellipse((w * 0.12, h * 0.05, w * 0.88, h * 0.95), fill=int(255 * force))
         masque = masque.filter(ImageFilter.GaussianBlur(max(4, h / 3)))
+        masque = Appli.fondu_bords(masque, max(3, min(w, h) // 4))
         return Image.composite(Image.new("RGB", (w, h), (0, 0, 0)), img, masque)
 
     @staticmethod
@@ -1682,14 +1736,14 @@ class Appli:
         texte = "LA ROUE"
         masque = Image.new("L", (w, h), 0)
         ImageDraw.Draw(masque).text((w / 2, h / 2), texte, font=f, anchor="mm", fill=255)
-        lueur = masque.filter(ImageFilter.GaussianBlur(9)).point(lambda v: int(v * 0.8))
+        lueur = Appli.fondu_bords(masque.filter(ImageFilter.GaussianBlur(9)).point(lambda v: int(v * 0.8)), 16)
         fond = img.convert("RGB")
         fond = Image.composite(Image.new("RGB", (w, h), melanger(THEME["accent"], "#000000", 0.2)), fond, lueur)
         contour = Image.new("L", (w, h), 0)
         ImageDraw.Draw(contour).text((w / 2, h / 2), texte, font=f, anchor="mm", fill=255,
                                      stroke_width=3, stroke_fill=255)
         fond = Image.composite(Image.new("RGB", (w, h), (8, 8, 12)), fond, contour)
-        haut, bas = melanger(THEME["accent"], "#ffffff", 0.75), melanger(THEME["accent"], "#ffffff", 0.1)
+        haut, bas = melanger(THEME["accent"], "#ffffff", 0.7), melanger(THEME["accent2"], "#ffffff", 0.1)
         degrade = Image.new("RGB", (w, h))
         dd = ImageDraw.Draw(degrade)
         for y in range(h):
@@ -1708,13 +1762,18 @@ class Appli:
                     w.config(image="", padx=padx, pady=pady, bg=FOND)
             if self.titre.cget("text") != "LA ROUE":
                 self.titre.config(text="LA ROUE")
+            for b in getattr(self, "boutons_accent", []) + getattr(self, "boutons_secondaires", []) \
+                    + [self.bouton_reprendre]:
+                if getattr(b, "img_normal", None):
+                    b.img_normal = b.img_survol = None
+                    padx, pady = getattr(b, "pad_origine", (16, 11))
+                    b.config(image="", padx=padx, pady=pady, bg=THEME["accent"] if b in getattr(self, "boutons_accent", []) else THEME["bouton"])
             if self.photos_fond:
                 for w in list(self.photos_fond):
-                    if isinstance(w, str):
+                    if isinstance(w, str) or getattr(w, "opaque", False):    # les boutons sont remis à part
                         continue
                     try:
-                        w.config(bg=FOND, activebackground=FOND) if isinstance(w, tk.Checkbutton) \
-                            else w.config(image="", bg=FOND)
+                        w.config(image="", bg=FOND)
                     except tk.TclError:
                         pass
                 self.photos_fond.clear()
@@ -1744,8 +1803,8 @@ class Appli:
                 w.zone_vide = tk.PhotoImage(width=taille[0], height=taille[1])
                 w.config(image=w.zone_vide, compound="center", padx=0, pady=0, bd=0, highlightthickness=0)
         if getattr(self.titre, "taille_zone", None) is None:
-            self.titre.taille_zone = (380, 66)
-            self.titre.zone_vide = tk.PhotoImage(width=380, height=66)
+            self.titre.taille_zone = (460, 80)
+            self.titre.zone_vide = tk.PhotoImage(width=460, height=80)
             self.titre.config(image=self.titre.zone_vide, text="", padx=0, pady=0, bd=0, highlightthickness=0)
         self.root.update_idletasks()
         widgets = list(self.widgets_a_habiller())
@@ -1756,7 +1815,10 @@ class Appli:
         rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
         L, H = self.root.winfo_width(), self.root.winfo_height()
         geo = lambda w: (w.winfo_rootx() - rx, w.winfo_rooty() - ry, w.winfo_width(), w.winfo_height())
-        signature = (L, H, self.nom_fond, tuple((str(w), geo(w)) for w in widgets + [self.canvas]))
+        boutons = [b for b in getattr(self, "boutons_accent", []) + getattr(self, "boutons_secondaires", [])
+                   + [self.bouton_reprendre] if b.winfo_ismapped()]
+        signature = (L, H, self.nom_fond, THEME["accent"],
+                     tuple((str(w), geo(w)) for w in widgets + boutons + [self.canvas]))
         if signature == self.signature_fond:
             return
         self.signature_fond = signature
@@ -1788,11 +1850,39 @@ class Appli:
             moy = "#%02x%02x%02x" % morceau.resize((1, 1), Image.BOX).getpixel((0, 0))
             photos[w] = ImageTk.PhotoImage(morceau)
             w.config(image=photos[w], compound="center", bg=moy)    # le bord éventuel se fond dans l'image
+        # boutons « en verre » : l'image du fond derrière, teintée, avec un fin liseré (aucun cadre opaque)
+        for b in boutons:
+            x, y, lw, lh = geo(b)
+            if not hasattr(b, "pad_origine"):
+                b.pad_origine = (b.cget("padx"), b.cget("pady"))
+            px, py = int(float(b.cget("padx"))), int(float(b.cget("pady")))
+            lw, lh = lw - 2 * px, lh - 2 * py              # le verre prend tout le bouton : plus de marge opaque
+            x, y = x + px, y + py
+            if px or py:
+                x, y, lw, lh = x - px, y - py, lw + 2 * px, lh + 2 * py
+            morceau = complet.crop((x, y, x + lw, y + lh))
+            gros = b in getattr(self, "boutons_accent", [])
+            couleur = THEME["accent"] if gros else melanger(THEME["contour"], "#000000", 0.35)
+            bord = eclaircir(THEME["accent"], 0.3) if gros else THEME["accent2"]
+            b.img_normal = ImageTk.PhotoImage(self.vitre(morceau, couleur, 0.72 if gros else 0.62, bord))
+            b.img_survol = ImageTk.PhotoImage(self.vitre(morceau, eclaircir(couleur, 0.15) if gros else
+                                                          melanger(couleur, THEME["accent2"], 0.25),
+                                                          0.85 if gros else 0.75, bord))
+            b.config(image=b.img_normal, compound="center", bd=0, highlightthickness=0, padx=0, pady=0,
+                     bg="#%02x%02x%02x" % melanger(couleur, "#000000", 0.2))
+            photos[b] = b.img_normal
         cx, cy, cw, ch = geo(self.canvas)
         self.fond = complet.crop((cx, cy, cx + cw, cy + ch))
         self.img_fond = ImageTk.PhotoImage(self.fond)
         self.canvas.itemconfig(self.id_fond, image=self.img_fond)
         self.photos_fond = photos
+        # les widgets posés dans une ligne (menu Session…) se redessinent par-dessus l'image de leur ligne
+        for w in self.root.winfo_children():
+            for enfant in w.winfo_children() if not isinstance(w, (tk.Toplevel, tk.Menu)) else []:
+                try:
+                    enfant.config(bg=enfant.cget("bg"))
+                except tk.TclError:
+                    pass
         if getattr(self, "base", None) is not None and not self.en_cours:
             self.afficher()
 
