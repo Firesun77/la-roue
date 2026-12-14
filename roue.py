@@ -1539,11 +1539,39 @@ class Appli:
         if getattr(self, "base", None) is not None and not self.en_cours:
             self.preparer_roue(dore=getattr(self, "roue_doree", False))
 
+    @staticmethod
+    def mesurer_cercle_vide(img):
+        """Rayon (en pixels de l'image) du cercle sombre au centre de l'image, ou None s'il n'y en a pas."""
+        from PIL import ImageFilter
+        p = img.convert("L").resize((img.width // 4, img.height // 4)).filter(ImageFilter.GaussianBlur(1))
+        W, H = p.size
+        cx, cy = W / 2, H / 2
+        if p.getpixel((int(cx), int(cy))) > 40:
+            return None                               # le centre n'est pas sombre : pas de cercle prévu pour la roue
+        rayons = []
+        for i in range(36):
+            a = i * 2 * math.pi / 36
+            r = 5
+            while True:
+                x, y = cx + math.cos(a) * r, cy + math.sin(a) * r
+                if not (0 <= x < W and 0 <= y < H):
+                    break
+                if p.getpixel((int(x), int(y))) > 45:
+                    rayons.append(r * 4)
+                    break
+                r += 1
+        if len(rayons) < 12:
+            return None
+        rayons.sort()
+        return rayons[len(rayons) // 6]               # presque le plus petit : on ne mord pas sur le contour
+
     def composer_fond(self, L, H, centre):
         """L'image remplit la fenêtre. Faite avec le gabarit, elle tombe pile autour de la roue ; sinon, son milieu
         est placé sur le centre de la roue (là où les images générées mettent leur cercle)."""
         src = self.source_fond
         e = max(L / src.width, H / src.height)
+        if self.rayon_vide:                     # cercle vide dessiné dans l'image : la roue doit tenir dedans
+            e = min(max(e, (self.ROUE / 2 + 12) / self.rayon_vide), e * 1.5)
         w, h = round(src.width * e), round(src.height * e)
         x0 = int(min(max(w / 2 - centre[0], 0), w - L))
         y0 = int(min(max(h / 2 - centre[1], 0), h - H))
@@ -1569,7 +1597,7 @@ class Appli:
 
     def choisir_fond(self, nom, sauver=True):
         """Image de fond de TOUTE la fenêtre ; la roue, la flèche et le bouton LANCER prennent ses couleurs."""
-        self.source_fond, self.nom_fond = None, ""
+        self.source_fond, self.nom_fond, self.rayon_vide = None, "", None
         if nom:
             chemin = DOSSIER / nom if "/" in nom else DOSSIER_MES_FONDS / nom
             try:
@@ -1583,6 +1611,7 @@ class Appli:
                 self.source_fond = ImageEnhance.Brightness(img).enhance(min(1.0, max(0.55, 70 / max(moyenne, 1))))
                 self.nom_fond = nom
                 THEME["accent"], THEME["contour"] = self.couleurs_du_fond(self.source_fond)
+                self.rayon_vide = self.mesurer_cercle_vide(self.source_fond)
             except (OSError, ValueError, KeyError):
                 if sauver:
                     self.etat.config(text=f"🖼 Impossible d'ouvrir l'image « {nom} »")
