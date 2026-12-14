@@ -1119,6 +1119,8 @@ class Appli:
         self.chrono.pack(pady=(0, 4))
         self.fin_session = None
         self.debut_session = None       # heure (corrigée) du début : temps total = maintenant - debut_session
+        self.duree_base = 0             # durée choisie au départ (s)
+        self.ajouts = 0                 # temps ajouté par +15 min, +30 min, +2 h… (s)
 
         t = self.ROUE
         self.canvas = tk.Canvas(self.root, width=t, height=t + 24, bg=FOND, highlightthickness=0)
@@ -1182,6 +1184,8 @@ class Appli:
                 self.fin_session = fin or None          # on reprend la session là où elle en était
                 self.nb_roues = int(morceaux[2]) if len(morceaux) > 2 else 0
                 self.debut_session = float(morceaux[3]) if len(morceaux) > 3 and float(morceaux[3]) else time.time()
+                self.duree_base = float(morceaux[4]) if len(morceaux) > 4 else 0
+                self.ajouts = float(morceaux[5]) if len(morceaux) > 5 else 0
                 self.root.after(500, lambda: self.programmer_surprise())
         except (OSError, ValueError):
             pass
@@ -1797,13 +1801,14 @@ class Appli:
         """(secondes restantes, roues déjà lancées) de la dernière session arrêtée avant la fin."""
         try:
             morceaux = FICHIER_RESTE.read_text().split()
-            return float(morceaux[0]), int(morceaux[1]), (float(morceaux[2]) if len(morceaux) > 2 else 0)
+            return (float(morceaux[0]), int(morceaux[1]), (float(morceaux[2]) if len(morceaux) > 2 else 0),
+                    (float(morceaux[3]) if len(morceaux) > 3 else 0), (float(morceaux[4]) if len(morceaux) > 4 else 0))
         except (OSError, ValueError, IndexError):
-            return 0, 0, 0
+            return 0, 0, 0, 0, 0
 
     def remplir_menu_session(self):
         """Le menu ne contient que les durées ; la reprise a son propre bouton (pour ne pas se tromper)."""
-        reste, _, _ = self.lire_reste()
+        reste = self.lire_reste()[0]
         if reste > 60 and not self.surprise.get():
             h, r = divmod(int(reste), 3600)
             self.bouton_reprendre.config(text=f"⏯ Reprendre la session ({h} h {r // 60:02d})" if h
@@ -1814,9 +1819,10 @@ class Appli:
             self.bouton_reprendre.pack_forget()
 
     def reprendre_session(self):
-        reste, nb, passe = self.lire_reste()
+        reste, nb, passe, base, ajouts = self.lire_reste()
         if reste <= 60:
             return
+        self.duree_base, self.ajouts = base, ajouts
         self.fin_session = time.time() + reste
         self.debut_session = time.time() - passe
         self.nb_roues = nb
@@ -1831,13 +1837,15 @@ class Appli:
             minutes = dict(SESSIONS).get(self.duree_session.get(), 0)
             self.fin_session = time.time() + minutes * 60 if minutes else None
             self.debut_session = time.time()
+            self.duree_base, self.ajouts = minutes * 60, 0
             self.nb_roues = 0
         else:
             if self.fin_session and self.fin_session - time.time() > 60:
                 # session arrêtée avant la fin : on garde le temps restant (+15 min, +2 h… compris)
                 try:
                     FICHIER_RESTE.write_text(f"{self.fin_session - time.time():.0f} {self.nb_roues} "
-                                             f"{time.time() - (self.debut_session or time.time()):.0f}")
+                                             f"{time.time() - (self.debut_session or time.time()):.0f} "
+                                             f"{self.duree_base:.0f} {self.ajouts:.0f}")
                 except OSError:
                     pass
             self.bilan_session("⏸ Session en pause")
@@ -1848,7 +1856,7 @@ class Appli:
     def sauver_surprise(self):
         try:
             FICHIER_SURPRISE.write_text(f"{1 if self.surprise.get() else 0} {self.fin_session or 0} {self.nb_roues} "
-                                        f"{self.debut_session or 0}")
+                                        f"{self.debut_session or 0} {self.duree_base:.0f} {self.ajouts:.0f}")
         except OSError:
             pass
 
@@ -1857,6 +1865,7 @@ class Appli:
             self.etat.config(text="⏳ Pas de session limitée en cours : rien à ajouter")
             return
         self.fin_session += minutes * 60
+        self.ajouts += minutes * 60
         self.sauver_surprise()
         ajout = f"{minutes / 60:g} h" if minutes >= 60 else f"{minutes:g} min"
         self.etat.config(text=f"⏳ +{ajout} de roue ! 😈")
@@ -1866,11 +1875,26 @@ class Appli:
         h, r = divmod(int(max(0, sec)), 3600)
         return f"{h}:{r // 60:02d}:{r % 60:02d}" if h else f"{r // 60:02d}:{r % 60:02d}"
 
+    @staticmethod
+    def duree_lisible(sec):
+        h, m = divmod(int(round(sec / 60)), 60)
+        return f"{h} h {m:02d}" if h and m else (f"{h} h" if h else f"{m} min")
+
+    def detail_duree(self):
+        """« Session 1 h + ajouts 30 min = total 1 h 30 » (vide pour une session illimitée)."""
+        if not self.duree_base:
+            return ""
+        if not self.ajouts:
+            return f"Session {self.duree_lisible(self.duree_base)} (aucun ajout)"
+        return (f"Session {self.duree_lisible(self.duree_base)} + ajouts {self.duree_lisible(self.ajouts)}"
+                f" = total {self.duree_lisible(self.duree_base + self.ajouts)}")
+
     def bilan_session(self, titre):
-        """Ce qui reste affiché quand la session s'arrête : temps total joué + nombre de roues."""
+        """Ce qui reste affiché quand la session s'arrête : temps total joué + nombre de roues + durée avec ajouts."""
         passe = time.time() - (self.debut_session or time.time())
+        detail = self.detail_duree()
         self.chrono.config(text=f"{titre} · ⏱ {self.hms_court(passe)} jouées · 🎡 {self.nb_roues} roue"
-                                f"{'s' if self.nb_roues > 1 else ''}")
+                                f"{'s' if self.nb_roues > 1 else ''}" + (f"\n{detail}" if detail else ""))
         self.debut_session = None
 
     def surveiller_session(self):
@@ -1883,7 +1907,7 @@ class Appli:
             return
         reste = self.fin_session - time.time()
         if reste > 0:
-            self.chrono.config(text=f"⏳ reste {self.hms_court(reste)}  ·  {passe}  ·  {compteur}")
+            self.chrono.config(text=f"⏳ reste {self.hms_court(reste)}  ·  {passe}  ·  {compteur}\n{self.detail_duree()}")
             return
         # fin de la session : on arrête tout
         self.surprise.set(False)
