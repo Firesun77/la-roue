@@ -13,7 +13,8 @@
 #   daltonien     un daltonisme au hasard (rouge, vert ou bleu/jaune) ; 1 fois sur 10 : version SHINY
 #   sature        couleurs saturées à fond
 #   retourne      écran principal à l'envers
-#   clics         clic gauche et clic droit inversés
+#   clics         clic gauche et clic droit inversés (valeur « alterne » : ils s'inversent et se remettent
+#                 toutes les 30 à 60 s, jusqu'à la prochaine roue)
 #   hz            écran principal bridé en fréquence (valeur = Hz voulus, ex. 60 ;
 #                 si ton écran ne la propose pas, la plus proche en dessous est prise)
 #   commentateur  la voix lance une phrase toutes les 1 à 3 min (valeur = phrases séparées par | )
@@ -34,13 +35,13 @@
 #                 daltonien : forcément SHINY
 #   relance       relance gratuite : la roue repart toute seule
 #   temps         ajoute du temps à la session en cours (valeur = minutes, ex. 15)
-#   rafale        plusieurs mini effets à la suite, 20 à 40 s chacun
+#   rafale        RAFALE : 5 ou 6 effets d'affilée (15 à 30 s chacun), parfois deux en même temps
 #   surenchere    la roue repart avec seulement la rareté de l'effet d'avant ET au-dessus
 #                 (si l'effet d'avant était commun : directement la roue rare)
 #                 si elle retombe pendant la surenchère, la roue monte d'un cran (rare -> épique -> …)
 #                 et sur la roue mythique : case ARC-EN-CIEL = 2 min de CHAOS TOTAL
-#   paupiere      PAUPIÈRES LOURDES : l'écran se ferme une fraction de seconde, de plus en plus souvent
-#                 (toutes les 30 s au début, jusqu'à toutes les 8 s), jusqu'à la prochaine roue
+#   paupiere      PAUPIÈRES LOURDES : l'écran s'assombrit petit à petit jusqu'au noir puis se rouvre,
+#                 de plus en plus souvent (toutes les 60 s environ au début, jusqu'à toutes les 15 s)
 #   poison        CHOIX DU POISON : 2 effets (surtout petits) proposés, 10 s pour cliquer, sinon le pire
 #
 # VERSION MINI : ajoute « duree=30 » à un effet long pour qu'il s'arrête tout seul après 30 s
@@ -55,7 +56,7 @@
 
 Noir et blanc ; gris ; rare
 Négatif ; negatif ; legendaire
-Clics inversés ; clics ; legendaire
+Clics inversés ; clics ; alterne ; legendaire
 Retourné ; retourne ; mythique
 Bigard ; video ; https://www.youtube.com/watch?v=n_wWFUx13YE ; rare
 jackson ; video ; https://www.youtube.com/watch?v=-e7w7vMZ6cQ ; vol=200 ; rare

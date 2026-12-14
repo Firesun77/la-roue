@@ -186,7 +186,7 @@ def filtre_off():
 # ---- Voix (voix neuronale Microsoft « Denise » via edge-tts, secours : voix Windows) ----
 VOIX = "fr-FR-DeniseNeural"        # autres : fr-FR-HenriNeural, fr-FR-RemyMultilingualNeural
 VOIX_VITESSE = "+25%"               # plus rapide que la normale
-VOIX_VOLUME = "-20%"                # un peu en dessous du volume normal
+VOIX_VOLUME = "+20%"                # un peu au-dessus du volume normal
 DOSSIER_VOIX = DOSSIER / "voix"     # chaque phrase n'est générée qu'une fois
 
 
@@ -518,7 +518,8 @@ EFFETS_PAR_DEFAUT = """\
 #   daltonien     un daltonisme au hasard (rouge, vert ou bleu/jaune) ; 1 fois sur 10 : version SHINY
 #   sature        couleurs saturées à fond
 #   retourne      écran principal à l'envers
-#   clics         clic gauche et clic droit inversés
+#   clics         clic gauche et clic droit inversés (valeur « alterne » : ils s'inversent et se remettent
+#                 toutes les 30 à 60 s, jusqu'à la prochaine roue)
 #   hz            écran principal bridé en fréquence (valeur = Hz voulus, ex. 60 ;
 #                 si ton écran ne la propose pas, la plus proche en dessous est prise)
 #   commentateur  la voix lance une phrase toutes les 1 à 3 min (valeur = phrases séparées par | )
@@ -540,13 +541,13 @@ EFFETS_PAR_DEFAUT = """\
 #                 daltonien : forcément SHINY
 #   relance       relance gratuite : la roue repart toute seule
 #   temps         ajoute du temps à la session en cours (valeur = minutes, ex. 15)
-#   rafale        plusieurs mini effets à la suite, 20 à 40 s chacun
+#   rafale        RAFALE : 5 ou 6 effets d'affilée (15 à 30 s chacun), parfois deux en même temps
 #   surenchere    la roue repart avec seulement la rareté de l'effet d'avant ET au-dessus
 #                 (si l'effet d'avant était commun : directement la roue rare)
 #                 si elle retombe pendant la surenchère, la roue monte d'un cran (rare -> épique -> …)
 #                 et sur la roue mythique : case CHAOS = roue du chaos, 2 min de CHAOS TOTAL
-#   paupiere      PAUPIÈRES LOURDES : l'écran se ferme une fraction de seconde, de plus en plus souvent
-#                 (toutes les 30 s au début, jusqu'à toutes les 8 s), jusqu'à la prochaine roue
+#   paupiere      PAUPIÈRES LOURDES : l'écran s'assombrit petit à petit jusqu'au noir puis se rouvre,
+#                 de plus en plus souvent (toutes les 60 s environ au début, jusqu'à toutes les 15 s)
 #   poison        CHOIX DU POISON : 2 effets (surtout petits) proposés, 10 s pour cliquer, sinon le pire
 #
 # VERSION MINI : ajoute « duree=30 » à un effet long pour qu'il s'arrête tout seul après 30 s
@@ -1117,6 +1118,7 @@ class Appli:
         self.chrono = tk.Label(self.root, text="", bg=FOND, fg="#ffd54a", font=("Bahnschrift SemiBold", 13))
         self.chrono.pack(pady=(0, 4))
         self.fin_session = None
+        self.debut_session = None       # heure (corrigée) du début : temps total = maintenant - debut_session
 
         t = self.ROUE
         self.canvas = tk.Canvas(self.root, width=t, height=t + 24, bg=FOND, highlightthickness=0)
@@ -1169,7 +1171,9 @@ class Appli:
                     highlightthickness=0, bd=0, relief="flat", font=("Bahnschrift", 10), cursor="hand2")
         menu["menu"].config(bg=FOND2, fg=CREME, activebackground=OR, font=("Bahnschrift", 10))
         menu.pack(side="left", padx=(4, 0))
-        self.remplir_menu_session()
+        self.bouton_reprendre = tk.Label(self.root, text="", bg=FOND2, fg="#ffd54a", cursor="hand2",
+                                         font=("Bahnschrift SemiBold", 10), padx=12, pady=6)
+        self.bouton_reprendre.bind("<Button-1>", lambda e: self.reprendre_session())
         try:
             morceaux = FICHIER_SURPRISE.read_text().split()
             fin = float(morceaux[1]) if len(morceaux) > 1 else 0
@@ -1177,12 +1181,14 @@ class Appli:
                 self.surprise.set(True)
                 self.fin_session = fin or None          # on reprend la session là où elle en était
                 self.nb_roues = int(morceaux[2]) if len(morceaux) > 2 else 0
+                self.debut_session = float(morceaux[3]) if len(morceaux) > 3 and float(morceaux[3]) else time.time()
                 self.root.after(500, lambda: self.programmer_surprise())
         except (OSError, ValueError):
             pass
         self.etat = tk.Label(self.root, text="", bg=FOND, fg=DISCRET, font=("Bahnschrift", 9),
                              wraplength=480)
         self.etat.pack(pady=(0, 12))
+        self.remplir_menu_session()
         self.root.bind("<Control-Shift-F12>", lambda e: self.basculer_mode_test())
 
         self.effets, erreurs = lire_effets()
@@ -1248,7 +1254,8 @@ class Appli:
             pass
         self.root.after(1500, self.surveiller_fichier)
 
-    def lancer(self):
+    def lancer(self, interne=False):
+        """interne=True : relance automatique (relance gratuite, surenchère, X2, chaos…) — ne compte pas comme une roue."""
         if self.en_cours:
             return
         effets, erreurs = lire_effets()
@@ -1303,7 +1310,7 @@ class Appli:
             # …plus une Surenchère, un cran plus rare que la roue : si elle retombe, la roue monte encore
             modele = next((e for e in effets if e["type"] == "surenchere"), None)
             if modele and min_rang < len(ORDRE_RARETES) - 1:
-                reduite.append({**modele, "rarete": ORDRE_RARETES[min_rang + 1]})
+                reduite.append({**modele, "rarete": ORDRE_RARETES[min_rang]})   # même rareté que la roue
             elif modele:   # roue mythique : la case ultime
                 reduite.append({**modele, "nom": "Chaos", "type": "arcenciel", "rarete": "mythique"})
             if reduite:
@@ -1312,7 +1319,7 @@ class Appli:
         elif not dore and (getattr(self, "roue_doree", False) or getattr(self, "roue_speciale", False)):
             self.preparer_roue()    # retour à la roue normale (sans écraser la roue en or qu'on vient de dessiner)
         self.liste_tour = liste
-        if self.surprise.get():
+        if self.surprise.get() and not interne:
             self.nb_roues += 1
             self.sauver_surprise()
         self.en_cours = True
@@ -1425,6 +1432,8 @@ class Appli:
                 self.etat.config(text=f"⏱ {detail}pendant {e['duree']} s")
                 if isinstance(info, str) and info.startswith("✨"):
                     self.resultat.config(text=f"➜ {e['nom']} ✨ SHINY ✨", fg="#ffd54a")
+            elif typ == "clics" and val.lower().startswith("altern") and not x2:
+                self.clics_alternes()
             elif typ in TYPES_LONGS:
                 info = TYPES_LONGS[typ][0](val)
                 if x2:
@@ -1460,7 +1469,7 @@ class Appli:
             elif typ == "double":
                 self.mode_or = True
                 self.etat.config(text="✨ X2 : la roue passe en or !")
-                self.plus_tard(1800, self.lancer)
+                self.plus_tard(1800, lambda: self.lancer(interne=True))
             elif typ == "rafale":
                 self.rafale()
             elif typ == "paupiere":
@@ -1472,7 +1481,7 @@ class Appli:
             elif typ == "arcenciel":
                 self.mode_arc = True
                 self.etat.config(text="🔥🔥🔥 SURENCHÈRE ULTIME : LA ROUE DU CHAOS ! 🔥🔥🔥")
-                self.plus_tard(2000, self.lancer)
+                self.plus_tard(2000, lambda: self.lancer(interne=True))
             elif typ == "surenchere":
                 chaine = getattr(self, "niveau_surenchere", None)
                 # 1re surenchère : rareté de l'effet d'avant ; si elle retombe pendant la surenchère : un cran au-dessus
@@ -1485,15 +1494,15 @@ class Appli:
                     self.etat.config(text=f"⬆⬆ ENCORE UNE SURENCHÈRE ! La roue monte : {cran} ou mieux !")
                 elif niveau:
                     self.etat.config(text=f"⬆ SURENCHÈRE : la roue repart, {cran} ou mieux !")
-                self.plus_tard(1600, self.lancer)
+                self.plus_tard(1600, lambda: self.lancer(interne=True))
             elif typ == "relance":
                 self.etat.config(text="🔄 Relance gratuite !")
-                self.plus_tard(1500, self.lancer)
+                self.plus_tard(1500, lambda: self.lancer(interne=True))
             elif typ == "combo":
                 self.combo_restant = 2
                 self.combo_tires = []
                 self.etat.config(text="🔗 COMBO : deux effets d'un coup !")
-                self.plus_tard(1600, self.lancer)
+                self.plus_tard(1600, lambda: self.lancer(interne=True))
             elif typ == "piege":
                 self.etat.config(text="… 🤫")
                 attente = max(3.0, nombre(val, 120))
@@ -1504,7 +1513,7 @@ class Appli:
             self.etat.config(text=f"{e['nom']} indisponible : {err}")
         if getattr(self, "combo_restant", 0) > 0 and typ != "combo":
             self.combo_tires = getattr(self, "combo_tires", []) + [e]
-            self.plus_tard(1500, self.lancer)   # 2e effet du combo
+            self.plus_tard(1500, lambda: self.lancer(interne=True))   # 2e effet du combo
         elif self.surprise.get() and typ not in SPECIAUX:
             self.programmer_surprise(discret=True)
 
@@ -1578,7 +1587,7 @@ class Appli:
         """Case SURPRISE de la roue du chaos : on évite le chaos… et la roue du jackpot se lance."""
         self.etat.config(text="🎁🎁🎁 SURPRISE ! Tu évites le chaos… et ce n'est pas tout ! 🎁🎁🎁")
         self.mode_jackpot = True
-        self.plus_tard(3000, self.lancer)
+        self.plus_tard(3000, lambda: self.lancer(interne=True))
 
     def gagner_jackpot(self, montant):
         """Le gros lot : Quentin offre la somme. On la note dans un fichier, comme preuve."""
@@ -1647,53 +1656,73 @@ class Appli:
         tic()
 
     # ---------------------------------------------------------------- paupières lourdes
-    def paupieres_lourdes(self):
-        """Jusqu'à la prochaine roue : l'écran se « ferme » une fraction de seconde, de plus en plus souvent."""
-        noir = matrice_ligne((0.04, 0, 0), (0, 0.04, 0), (0, 0, 0.04))
-        etat = {"intervalle": 30.0}
+    def clics_alternes(self, etat=True):
+        """Clics inversés qui se remettent / s'inversent toutes les 30 à 60 s : impossible de s'habituer."""
+        user32.SwapMouseButton(etat)
+        self.etat.config(text="🖱 Clics INVERSÉS… pour l'instant" if etat else "🖱 Clics normaux… pour l'instant")
+        self.plus_tard(random.uniform(30, 60) * 1000, lambda: self.clics_alternes(not etat))
 
-        def ouvrir():
+    def paupieres_lourdes(self):
+        """Jusqu'à la prochaine roue : l'écran s'assombrit petit à petit (les yeux se ferment), reste fermé un instant,
+        puis se rouvre. De plus en plus souvent : 1re fois après 20 à 40 s, puis toutes les 60 s environ, -12 % à chaque
+        fois, jamais moins de 15 s."""
+        etat = {"intervalle": 60.0}
+
+        def niveau(lum):
             try:
-                couleurs(filtre_actuel)          # on rouvre les yeux (en gardant un éventuel filtre)
+                couleurs(produit(filtre_actuel, matrice_ligne((lum, 0, 0), (0, lum, 0), (0, 0, lum))))
             except RuntimeError:
                 pass
 
-        def cligner():
-            try:
-                couleurs(produit(filtre_actuel, noir))
-            except RuntimeError:
-                return
-            ferme = random.uniform(0.3, 0.6)
-            self.plus_tard(ferme * 1000, ouvrir)
-            if random.random() < 0.2:            # parfois un double clignement
-                self.plus_tard(ferme * 1000 + 250, lambda: (couleurs(produit(filtre_actuel, noir)),
-                                                              self.plus_tard(300, ouvrir)))
-            # de plus en plus souvent : 30 s au début, puis -15 % à chaque fois, jamais moins de 8 s
-            etat["intervalle"] = max(8.0, etat["intervalle"] * 0.85)
-            self.plus_tard(etat["intervalle"] * random.uniform(0.7, 1.3) * 1000, cligner)
+        def fermer(etape=0, total=None):
+            total = total or random.randint(18, 30)          # 18 à 30 étapes de 60 ms : 1 à 2 s pour se fermer
+            lum = 1 - (etape / total) ** 1.6 * 0.96
+            niveau(lum)
+            if etape < total:
+                self.plus_tard(60, lambda: fermer(etape + 1, total))
+            else:
+                self.plus_tard(random.uniform(0.4, 0.9) * 1000, lambda: ouvrir(0))
+
+        def ouvrir(etape):
+            niveau(0.04 + 0.96 * min(1, etape / 5))         # on rouvre vite (5 étapes)
+            if etape < 5:
+                self.plus_tard(50, lambda: ouvrir(etape + 1))
+            else:
+                etat["intervalle"] = max(15.0, etat["intervalle"] * 0.88)
+                self.plus_tard(etat["intervalle"] * random.uniform(0.8, 1.2) * 1000, fermer)
 
         self.etat.config(text="😴 Paupières lourdes… jusqu'à la prochaine roue")
-        self.plus_tard(random.uniform(5, 10) * 1000, cligner)
+        self.plus_tard(random.uniform(20, 40) * 1000, fermer)
 
-    def rafale(self, nombre_effets=3):
-        """Plusieurs mini effets à la suite (20 à 40 s chacun)."""
-        minis = [e for e in self.effets if e.get("duree") and e["type"] in TYPES_LONGS]
-        if not minis:
-            minis = [{"nom": n, "type": t, "valeur": ""} for n, t in
-                     (("Noir et blanc", "gris"), ("Négatif", "negatif"), ("Clics inversés", "clics"),
-                      ("Saturé", "sature"), ("Sépia", "sepia"))]
-        tirage = random.sample(minis, min(nombre_effets, len(minis)))
-        debut = 0
-        for i, e in enumerate(tirage):
-            duree = random.uniform(20, 40)
+    def rafale(self, nombre_effets=None):
+        """RAFALE : 5 ou 6 effets à la suite (15 à 30 s chacun), parfois deux en même temps."""
+        nombre_effets = nombre_effets or random.choice((5, 6))
+        filtres = [("Noir et blanc", GRIS), ("Négatif", NEGATIF), ("Saturé", SATURE), ("Vision nocturne", NOCTURNE),
+                   ("Mode cave", CAVE)] + [(n.split(":")[0].strip(), m) for n, m in DALTONISMES]
+        phrases = " | ".join(e["valeur"] for e in self.effets if e["type"] in ("voix", "commentateur") and e["valeur"])
+        debut = 0.0
+        for i in range(nombre_effets):
+            duree = random.uniform(15, 30)
 
-            def lancer_un(e=e, i=i, duree=duree):
-                tout_annuler(garder_video=True)          # on enlève l'effet précédent de la rafale
-                info = TYPES_LONGS[e["type"]][0](e["valeur"])
-                detail = f" ({info.split(':')[0].strip()})" if isinstance(info, str) and not info.startswith("✨") else ""
-                self.etat.config(text=f"💥 RAFALE {i + 1}/{len(tirage)} : {e['nom']}{detail} - {int(duree)} s")
+            def un_effet(i=i, duree=duree):
+                tout_annuler(garder_video=True)            # on enlève l'effet précédent de la rafale
+                faits = []
+                genre = random.choices(["filtre", "clics", "retourne", "combo"], weights=[5, 2, 1, 2])[0]
+                if genre in ("filtre", "combo"):
+                    nom, m = random.choice(filtres)
+                    filtre_on(m)
+                    faits.append(nom)
+                if genre == "clics" or (genre == "combo" and random.random() < 0.5):
+                    user32.SwapMouseButton(True)
+                    faits.append("Clics inversés")
+                elif genre == "retourne" or genre == "combo":
+                    orientation(2)
+                    faits.append("Écran retourné")
+                if phrases and random.random() < 0.4:
+                    parler(phrases)
+                self.etat.config(text=f"💥 RAFALE {i + 1}/{nombre_effets} : {' + '.join(faits)} - {int(duree)} s")
 
-            self.plus_tard(debut * 1000, lancer_un)
+            self.plus_tard(debut * 1000, un_effet)
             debut += duree
         self.plus_tard(debut * 1000, lambda: (tout_annuler(garder_video=True),
                                               self.etat.config(text="💥 Rafale terminée !")))
@@ -1767,53 +1796,59 @@ class Appli:
     def lire_reste(self):
         """(secondes restantes, roues déjà lancées) de la dernière session arrêtée avant la fin."""
         try:
-            sec, nb = FICHIER_RESTE.read_text().split()
-            return float(sec), int(nb)
-        except (OSError, ValueError):
-            return 0, 0
+            morceaux = FICHIER_RESTE.read_text().split()
+            return float(morceaux[0]), int(morceaux[1]), (float(morceaux[2]) if len(morceaux) > 2 else 0)
+        except (OSError, ValueError, IndexError):
+            return 0, 0, 0
 
     def remplir_menu_session(self):
-        menu = self.menu_session["menu"]
-        menu.delete(0, "end")
-        reste, _ = self.lire_reste()
-        noms = [n for n, _ in SESSIONS]
-        if reste > 60:
+        """Le menu ne contient que les durées ; la reprise a son propre bouton (pour ne pas se tromper)."""
+        reste, _, _ = self.lire_reste()
+        if reste > 60 and not self.surprise.get():
             h, r = divmod(int(reste), 3600)
-            noms.insert(0, f"Reprendre ({h} h {r // 60:02d})" if h else f"Reprendre ({r // 60} min)")
-        for n in noms:
-            menu.add_command(label=n, command=lambda n=n: self.duree_session.set(n))
-        if self.duree_session.get().startswith("Reprendre") and reste <= 60:
-            self.duree_session.set("1 h")
+            self.bouton_reprendre.config(text=f"⏯ Reprendre la session ({h} h {r // 60:02d})" if h
+                                         else f"⏯ Reprendre la session ({r // 60} min)")
+            if not self.bouton_reprendre.winfo_ismapped():
+                self.bouton_reprendre.pack(pady=(2, 2), before=self.etat)
+        elif self.bouton_reprendre.winfo_ismapped():
+            self.bouton_reprendre.pack_forget()
+
+    def reprendre_session(self):
+        reste, nb, passe = self.lire_reste()
+        if reste <= 60:
+            return
+        self.fin_session = time.time() + reste
+        self.debut_session = time.time() - passe
+        self.nb_roues = nb
+        FICHIER_RESTE.unlink(missing_ok=True)
+        self.surprise.set(True)
+        self.remplir_menu_session()
+        self.programmer_surprise()
 
     def basculer_surprise(self):
         """Case cochée : nouvelle session (ou reprise). Décochée : fin de la session (le temps restant est gardé)."""
         if self.surprise.get():
-            if self.duree_session.get().startswith("Reprendre"):
-                reste, nb = self.lire_reste()
-                self.fin_session = time.time() + reste
-                self.nb_roues = nb
-                FICHIER_RESTE.unlink(missing_ok=True)
-                self.duree_session.set("1 h")
-                self.remplir_menu_session()
-            else:
-                minutes = dict(SESSIONS).get(self.duree_session.get(), 0)
-                self.fin_session = time.time() + minutes * 60 if minutes else None
-                self.nb_roues = 0
+            minutes = dict(SESSIONS).get(self.duree_session.get(), 0)
+            self.fin_session = time.time() + minutes * 60 if minutes else None
+            self.debut_session = time.time()
+            self.nb_roues = 0
         else:
             if self.fin_session and self.fin_session - time.time() > 60:
                 # session arrêtée avant la fin : on garde le temps restant (+15 min, +2 h… compris)
                 try:
-                    FICHIER_RESTE.write_text(f"{self.fin_session - time.time():.0f} {self.nb_roues}")
+                    FICHIER_RESTE.write_text(f"{self.fin_session - time.time():.0f} {self.nb_roues} "
+                                             f"{time.time() - (self.debut_session or time.time()):.0f}")
                 except OSError:
                     pass
-                self.remplir_menu_session()
+            self.bilan_session("⏸ Session en pause")
             self.fin_session = None
-            self.chrono.config(text="")
+        self.remplir_menu_session()
         self.programmer_surprise()
 
     def sauver_surprise(self):
         try:
-            FICHIER_SURPRISE.write_text(f"{1 if self.surprise.get() else 0} {self.fin_session or 0} {self.nb_roues}")
+            FICHIER_SURPRISE.write_text(f"{1 if self.surprise.get() else 0} {self.fin_session or 0} {self.nb_roues} "
+                                        f"{self.debut_session or 0}")
         except OSError:
             pass
 
@@ -1826,20 +1861,29 @@ class Appli:
         ajout = f"{minutes / 60:g} h" if minutes >= 60 else f"{minutes:g} min"
         self.etat.config(text=f"⏳ +{ajout} de roue ! 😈")
 
+    @staticmethod
+    def hms_court(sec):
+        h, r = divmod(int(max(0, sec)), 3600)
+        return f"{h}:{r // 60:02d}:{r % 60:02d}" if h else f"{r // 60:02d}:{r % 60:02d}"
+
+    def bilan_session(self, titre):
+        """Ce qui reste affiché quand la session s'arrête : temps total joué + nombre de roues."""
+        passe = time.time() - (self.debut_session or time.time())
+        self.chrono.config(text=f"{titre} · ⏱ {self.hms_court(passe)} jouées · 🎡 {self.nb_roues} roue"
+                                f"{'s' if self.nb_roues > 1 else ''}")
+        self.debut_session = None
+
     def surveiller_session(self):
         if not self.surprise.get():
-            if self.chrono.cget("text"):
-                self.chrono.config(text="")
-            return
+            return                                  # le bilan de la dernière session reste affiché
         compteur = f"🎡 {self.nb_roues} roue{'s' if self.nb_roues > 1 else ''}"
+        passe = f"⏱ {self.hms_court(time.time() - (self.debut_session or time.time()))}"
         if not self.fin_session:
-            self.chrono.config(text=compteur)
+            self.chrono.config(text=f"{passe}  ·  {compteur}")
             return
         reste = self.fin_session - time.time()
         if reste > 0:
-            h, r = divmod(int(reste), 3600)
-            temps = f"{h}:{r // 60:02d}:{r % 60:02d}" if h else f"{r // 60:02d}:{r % 60:02d}"
-            self.chrono.config(text=f"⏳ Session : {temps}    ·    {compteur}")
+            self.chrono.config(text=f"⏳ reste {self.hms_court(reste)}  ·  {passe}  ·  {compteur}")
             return
         # fin de la session : on arrête tout
         self.surprise.set(False)
@@ -1847,7 +1891,7 @@ class Appli:
         self.prochaine_surprise = None
         self.sauver_surprise()
         self.panique(silencieux=True)
-        self.chrono.config(text="")
+        self.bilan_session("🏁 Terminée")
         self.resultat.config(text="🏁 Session terminée !", fg="#ffd54a")
         self.etat.config(text=f"{self.nb_roues} roues lancées. Tous les effets sont annulés. Bien joué 👏")
         FICHIER_RESTE.unlink(missing_ok=True)
