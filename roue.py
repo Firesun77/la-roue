@@ -1707,18 +1707,32 @@ class Appli:
         return mx + uc, my + vc, math.sqrt(uc * uc + vc * vc + (suu + svv) / n)
 
     def composer_fond(self, L, H, centre):
-        """L'image remplit la fenêtre. Si elle a un cercle noir prévu pour la roue, on la met à l'échelle et on la
-        décale pour que ce cercle épouse exactement le bord de la roue. Sinon, son milieu va sur la roue."""
+        """L'image remplit la fenêtre. Si elle a un cercle noir prévu pour la roue, ce cercle est mis exactement à la
+        taille et à la place de la roue, quelle que soit la hauteur de la fenêtre ; s'il manque un bout d'image sur
+        un bord, il est prolongé en flou (les bords de ces images sont sombres : ça ne se voit pas)."""
+        from PIL import ImageFilter
         src = self.source_fond
-        e = max(L / src.width, H / src.height)
-        cx_img, cy_img = src.width / 2, src.height / 2
-        if self.rayon_vide:
-            cx_img, cy_img, r = self.rayon_vide
-            e = min(max(e, (self.ROUE / 2 + 1) / r), e * 1.6)
+        couvrir = max(L / src.width, H / src.height)
+        if not self.rayon_vide:
+            w, h = round(src.width * couvrir), round(src.height * couvrir)
+            x0 = int(min(max(w / 2 - centre[0], 0), w - L))
+            y0 = int(min(max(h / 2 - centre[1], 0), h - H))
+            return src.resize((w, h), Image.LANCZOS).crop((x0, y0, x0 + L, y0 + H))
+        cx_img, cy_img, r = self.rayon_vide
+        e = (self.ROUE / 2 + 1) / r
         w, h = round(src.width * e), round(src.height * e)
-        x0 = int(min(max(cx_img * e - centre[0], 0), w - L))
-        y0 = int(min(max(cy_img * e - centre[1], 0), h - H))
-        return src.resize((w, h), Image.LANCZOS).crop((x0, y0, x0 + L, y0 + H))
+        x0, y0 = round(centre[0] - cx_img * e), round(centre[1] - cy_img * e)   # position exacte de l'image
+        # fond de secours : la même image, couvrante, très floue et assombrie
+        flou = ImageOps.fit(src, (max(1, L // 8), max(1, H // 8)), Image.BILINEAR).filter(ImageFilter.GaussianBlur(4))
+        fond = ImageEnhance.Brightness(flou.resize((L, H), Image.BICUBIC)).enhance(0.6)
+        image = src.resize((w, h), Image.LANCZOS)
+        masque = Image.new("L", (w, h), 255)
+        marge = 40
+        manque = (x0 > 0, y0 > 0, x0 + w < L, y0 + h < H)      # bords de l'image visibles dans la fenêtre
+        if any(manque):
+            masque = Appli.fondu_cotes(masque, marge, manque)
+        fond.paste(image, (x0, y0), masque)
+        return fond
 
     @staticmethod
     def couleurs_du_fond(img):
@@ -1803,6 +1817,31 @@ class Appli:
                 continue
             yield w
             yield from self.widgets_a_habiller(w)
+
+    @staticmethod
+    def fondu_cotes(masque, marge, cotes):
+        """Comme fondu_bords, mais seulement sur les côtés demandés (gauche, haut, droite, bas)."""
+        w, h = masque.size
+        rampe = Image.new("L", (w, h), 255)
+        d = ImageDraw.Draw(rampe)
+        g, hh, dr, b = cotes
+        for i in range(marge):
+            v = int(255 * (i + 1) / marge)
+            if g:
+                d.line([(i, 0), (i, h)], fill=v)
+            if dr:
+                d.line([(w - 1 - i, 0), (w - 1 - i, h)], fill=v)
+        if hh or b:
+            rampe2 = Image.new("L", (w, h), 255)
+            d2 = ImageDraw.Draw(rampe2)
+            for i in range(marge):
+                v = int(255 * (i + 1) / marge)
+                if hh:
+                    d2.line([(0, i), (w, i)], fill=v)
+                if b:
+                    d2.line([(0, h - 1 - i), (w, h - 1 - i)], fill=v)
+            rampe = ImageChops.multiply(rampe, rampe2)
+        return ImageChops.multiply(masque, rampe)
 
     @staticmethod
     def fondu_bords(masque, marge):
