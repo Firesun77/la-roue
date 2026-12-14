@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 DOSSIER = Path(__file__).parent
-PAQUETS = ["yt-dlp", "pillow", "edge-tts"]
+PAQUETS = ["yt-dlp", "pillow", "edge-tts", "cryptography"]
 
 
 def pause(message):

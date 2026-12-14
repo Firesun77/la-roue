@@ -37,7 +37,48 @@ FICHIER_FENETRE = DOSSIER / "fenetre.txt"
 FICHIER_PERSO = DOSSIER / "perso.txt"         # réglages propres à ce PC (volumes…), jamais mis à jour
 FICHIER_SURPRISE = DOSSIER / "surprise.txt"   # se souvient si le mode surprise était coché
 FICHIER_RESTE = DOSSIER / "session-restante.txt"  # temps restant d'une session arrêtée avant la fin
-DOSSIER_MES_FONDS = DOSSIER / "mes-fonds"     # images perso de ce PC (jamais envoyées sur GitHub)
+DOSSIER_MES_FONDS = DOSSIER / "mes-fonds"     # images de Quentin, sources des fonds partagés (jamais sur GitHub)
+FICHIER_PACK = DOSSIER / "fonds" / "fonds.pack"  # fonds partagés, CHIFFRÉS : illisibles sans le code secret
+EST_AUTEUR = (DOSSIER / "AUTEUR").exists()
+
+
+def cle_du_code(code, sel):
+    import base64
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=sel, iterations=390_000)
+    return base64.urlsafe_b64encode(kdf.derive(code.strip().encode("utf-8")))
+
+
+def ouvrir_pack(code):
+    """{nom: octets de l'image} si le code est bon, None sinon (ou si pas de pack)."""
+    import io
+    import zipfile
+    from cryptography.fernet import Fernet, InvalidToken
+    try:
+        brut = FICHIER_PACK.read_bytes()
+        if not brut.startswith(b"ROUE1"):
+            return None
+        sel, jeton = brut[5:21], brut[21:]
+        contenu = Fernet(cle_du_code(code, sel)).decrypt(jeton)
+        archive = zipfile.ZipFile(io.BytesIO(contenu))
+        return {n: archive.read(n) for n in archive.namelist()}
+    except (OSError, InvalidToken, ValueError, zipfile.BadZipFile):
+        return None
+
+
+def creer_pack(code, chemins):
+    """Chiffre les images avec le code (sur le PC de Quentin) -> fonds/fonds.pack, à envoyer sur GitHub."""
+    import io
+    import zipfile
+    from cryptography.fernet import Fernet
+    tampon = io.BytesIO()
+    with zipfile.ZipFile(tampon, "w", zipfile.ZIP_STORED) as z:
+        for chemin in chemins:
+            z.write(chemin, chemin.name)
+    sel = os.urandom(16)
+    FICHIER_PACK.parent.mkdir(exist_ok=True)
+    FICHIER_PACK.write_bytes(b"ROUE1" + sel + Fernet(cle_du_code(code, sel)).encrypt(tampon.getvalue()))
 FICHIER_REGLAGES = DOSSIER / "reglages.txt"   # réglages de ce PC : fond, taille de l'image, bord de la roue
 FORMATS_FOND = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 FICHIER_LOG = DOSSIER / "log-video.txt"   # journal des vidéos, pour comprendre un problème
@@ -1313,6 +1354,9 @@ class Appli:
         reglages.bind("<Button-1>", lambda e: self.menu_reglages(e))
         self.reglages = self.lire_reglages()
         THEME["bord"] = self.reglages.get("bord", "classique")
+        self.fonds_partages = {}
+        if self.reglages.get("code") and FICHIER_PACK.exists():
+            self.fonds_partages = ouvrir_pack(self.reglages["code"]) or {}
         self.choisir_fond(self.reglages.get("fond", ""), sauver=False)
         self.bouton_reprendre = tk.Label(self.root, text="", bg=FOND2, fg="#ffd54a", cursor="hand2",
                                          font=("Bahnschrift SemiBold", 10), padx=12, pady=6)
@@ -1407,30 +1451,70 @@ class Appli:
         actuel = getattr(self, "nom_fond", "")
         fonds.add_command(label=("✔  " if not actuel else "     ") + "Sobre (par défaut)",
                           command=lambda: self.choisir_fond(""))
-        DOSSIER_MES_FONDS.mkdir(exist_ok=True)
-        for dossier, titre in ((DOSSIER_MES_FONDS, "Mes fonds"),):
-            try:
-                images = sorted(f.name for f in dossier.iterdir() if f.suffix.lower() in FORMATS_FOND)
-            except OSError:
-                images = []
-            if not images:
-                continue
+        if self.fonds_partages:
             fonds.add_separator()
-            fonds.add_command(label=titre, state="disabled")
-            for nom in images:
-                chemin = f"{dossier.name}/{nom}"
-                court = nom.rsplit(".", 1)[0]
-                fonds.add_command(label=("✔  " if chemin == actuel else "     ") + court,
+            for nom in sorted(self.fonds_partages):
+                chemin = f"partage/{nom}"
+                fonds.add_command(label=("✔  " if chemin == actuel else "     ") + nom.rsplit(".", 1)[0],
                                   command=lambda c=chemin: self.choisir_fond(c))
-        fonds.add_separator()
-        fonds.add_command(label="📁  Ouvrir le dossier « mes-fonds »", command=lambda: os.startfile(DOSSIER_MES_FONDS))
+        elif FICHIER_PACK.exists():
+            fonds.add_separator()
+            fonds.add_command(label="🔒  Débloquer les fonds (code secret)…", command=self.debloquer_fonds)
+        if EST_AUTEUR:                                  # sur le PC de Quentin seulement
+            DOSSIER_MES_FONDS.mkdir(exist_ok=True)
+            images = sorted(f.name for f in DOSSIER_MES_FONDS.iterdir()
+                            if f.suffix.lower() in FORMATS_FOND and not f.name.lower().startswith("gabarit"))
+            fonds.add_separator()
+            fonds.add_command(label="Mes fonds (test, toi seul)", state="disabled")
+            for nom in images:
+                chemin = f"mes-fonds/{nom}"
+                fonds.add_command(label=("✔  " if chemin == actuel else "     ") + nom.rsplit(".", 1)[0],
+                                  command=lambda c=chemin: self.choisir_fond(c))
+            fonds.add_separator()
+            fonds.add_command(label="📁  Ouvrir « mes-fonds »", command=lambda: os.startfile(DOSSIER_MES_FONDS))
+            fonds.add_command(label="📦  Préparer les fonds partagés (chiffrés)…", command=self.preparer_pack)
         menu.add_cascade(label="🖼  Fond de la roue", menu=fonds)
+        if self.fonds_partages and not EST_AUTEUR:
+            menu.add_command(label="🔒  Changer de code…", command=self.debloquer_fonds)
         bords = tk.Menu(menu, **style)
         for cle, titre in BORDS:
             bords.add_command(label=("✔  " if cle == THEME["bord"] else "     ") + titre,
                               command=lambda c=cle: self.choisir_bord(c))
         menu.add_cascade(label="⭕  Bord de la roue", menu=bords)
         menu.tk_popup(evenement.x_root, evenement.y_root)
+
+    def demander_code(self, titre, texte):
+        from tkinter import simpledialog
+        return simpledialog.askstring(titre, texte, show="•", parent=self.root)
+
+    def debloquer_fonds(self):
+        code = self.demander_code("Fonds de la roue", "Code secret pour débloquer les fonds :")
+        if not code:
+            return
+        fonds = ouvrir_pack(code)
+        if fonds is None:
+            self.etat.config(text="🔒 Mauvais code : fonds toujours verrouillés")
+            return
+        self.fonds_partages = fonds
+        self.sauver_reglage("code", code.strip())     # gardé sur ce PC : plus besoin de le retaper
+        self.etat.config(text=f"🔓 {len(fonds)} fond{'s' if len(fonds) > 1 else ''} débloqué"
+                              f"{'s' if len(fonds) > 1 else ''} ! Choisis-en un dans ⚙")
+
+    def preparer_pack(self):
+        images = sorted(f for f in DOSSIER_MES_FONDS.iterdir()
+                        if f.suffix.lower() in FORMATS_FOND and not f.name.lower().startswith("gabarit"))
+        if not images:
+            self.etat.config(text="📦 Aucune image dans mes-fonds")
+            return
+        code = self.demander_code("Fonds partagés", f"{len(images)} image(s) à partager.\n"
+                                                    "Code secret (à donner à tes potes) :")
+        if not code or len(code.strip()) < 6:
+            self.etat.config(text="📦 Annulé (le code doit faire au moins 6 caractères)")
+            return
+        creer_pack(code, images)
+        self.fonds_partages = ouvrir_pack(code) or {}
+        self.sauver_reglage("code", code.strip())
+        self.etat.config(text=f"📦 {len(images)} fond(s) chiffré(s) dans fonds/fonds.pack - prêt à envoyer sur GitHub")
 
     # ---------- réglages de ce PC (reglages.txt : une ligne « clé=valeur » par réglage) ----------
     @staticmethod
@@ -1501,13 +1585,17 @@ class Appli:
         if nom:
             chemin = DOSSIER / nom if "/" in nom else DOSSIER_MES_FONDS / nom
             try:
-                img = Image.open(chemin).convert("RGB")          # (GIF : première image)
+                if nom.startswith("partage/"):
+                    import io
+                    img = Image.open(io.BytesIO(self.fonds_partages[nom[8:]])).convert("RGB")
+                else:
+                    img = Image.open(chemin).convert("RGB")      # (GIF : première image)
                 moyenne = sum(img.convert("L").resize((32, 32)).getdata()) / 1024
                 # on n'assombrit que les images claires : une image déjà sombre reste telle quelle
                 self.source_fond = ImageEnhance.Brightness(img).enhance(min(1.0, max(0.55, 70 / max(moyenne, 1))))
                 self.nom_fond = nom
                 THEME["accent"], THEME["contour"] = self.couleurs_du_fond(self.source_fond)
-            except (OSError, ValueError):
+            except (OSError, ValueError, KeyError):
                 if sauver:
                     self.etat.config(text=f"🖼 Impossible d'ouvrir l'image « {nom} »")
         if self.source_fond is None:
