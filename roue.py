@@ -37,9 +37,11 @@ FICHIER_FENETRE = DOSSIER / "fenetre.txt"
 FICHIER_PERSO = DOSSIER / "perso.txt"         # réglages propres à ce PC (volumes…), jamais mis à jour
 FICHIER_SURPRISE = DOSSIER / "surprise.txt"   # se souvient si le mode surprise était coché
 FICHIER_RESTE = DOSSIER / "session-restante.txt"  # temps restant d'une session arrêtée avant la fin
-DOSSIER_FONDS = DOSSIER / "fonds"            # images de fond (propres à ce PC, jamais partagées)
+DOSSIER_FONDS = DOSSIER / "illustrations"    # illustrations de fond fournies avec la roue (mises à jour)
 FICHIER_FOND = DOSSIER / "fond.txt"           # fond choisi sur ce PC
 FORMATS_FOND = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+NOMS_FONDS = {"tactique-neon": "Tactique néon", "oeufs-legendaires": "Œufs légendaires",
+              "arene-mystique": "Arène mystique", "nuit-etoilee": "Nuit étoilée"}
 MARGE_FOND = 90                               # avec un fond : la zone de la roue s'élargit pour bien voir l'image
 FICHIER_LOG = DOSSIER / "log-video.txt"   # journal des vidéos, pour comprendre un problème
 CACHE = DOSSIER / "cache"                 # son des vidéos, récupéré une seule fois puis lu en local
@@ -1180,10 +1182,12 @@ class Appli:
                     highlightthickness=0, bd=0, relief="flat", font=("Bahnschrift", 10), cursor="hand2")
         menu["menu"].config(bg=FOND2, fg=CREME, activebackground=OR, font=("Bahnschrift", 10))
         menu.pack(side="left", padx=(4, 0))
-        bouton_fond = tk.Label(ligne_surprise, text="   🖼 Fond", bg=FOND, fg=CREME, cursor="hand2",
-                               font=("Bahnschrift", 10, "bold"))
-        bouton_fond.pack(side="left")
-        bouton_fond.bind("<Button-1>", lambda e: self.menu_fond(e))
+        reglages = tk.Label(self.root, text="⚙", bg=FOND, fg=DISCRET, cursor="hand2",
+                            font=("Segoe UI Symbol", 18))
+        reglages.place(relx=1.0, x=-12, y=8, anchor="ne")      # paramètres en haut à droite
+        reglages.bind("<Enter>", lambda e: reglages.config(fg=CREME))
+        reglages.bind("<Leave>", lambda e: reglages.config(fg=DISCRET))
+        reglages.bind("<Button-1>", lambda e: self.menu_reglages(e))
         try:
             self.choisir_fond(FICHIER_FOND.read_text(encoding="utf-8").strip(), sauver=False)
         except OSError:
@@ -1265,21 +1269,24 @@ class Appli:
         self.img_roue.paste(img)
 
     # ---------- fond d'écran de la roue (réglage propre à ce PC) ----------
-    def menu_fond(self, evenement):
-        DOSSIER_FONDS.mkdir(exist_ok=True)
-        menu = tk.Menu(self.root, tearoff=0, bg=FOND2, fg=CREME, activebackground=OR, font=("Bahnschrift", 10))
+    def menu_reglages(self, evenement):
+        """Menu ⚙ (en haut à droite) : réglages propres à ce PC."""
+        style = dict(tearoff=0, bg=FOND2, fg=CREME, activebackground=OR, activeforeground=FOND,
+                     font=("Bahnschrift", 10))
+        menu = tk.Menu(self.root, **style)
+        fonds = tk.Menu(menu, **style)
         actuel = getattr(self, "nom_fond", "")
-        menu.add_command(label=("✔ " if not actuel else "    ") + "Sobre (par défaut)",
-                         command=lambda: self.choisir_fond(""))
-        images = sorted(f.name for f in DOSSIER_FONDS.iterdir() if f.suffix.lower() in FORMATS_FOND)
-        if images:
-            menu.add_separator()
+        fonds.add_command(label=("✔  " if not actuel else "     ") + "Sobre (par défaut)",
+                          command=lambda: self.choisir_fond(""))
+        try:
+            images = sorted(f.name for f in DOSSIER_FONDS.iterdir() if f.suffix.lower() in FORMATS_FOND)
+        except OSError:
+            images = []
         for nom in images:
-            menu.add_command(label=("✔ " if nom == actuel else "    ") + nom.rsplit(".", 1)[0],
-                             command=lambda n=nom: self.choisir_fond(n))
-        menu.add_separator()
-        menu.add_command(label="📁 Ouvrir le dossier des fonds (mets-y tes images)",
-                         command=lambda: os.startfile(DOSSIER_FONDS))
+            titre = nom.rsplit(".", 1)[0]
+            fonds.add_command(label=("✔  " if nom == actuel else "     ") + NOMS_FONDS.get(titre, titre),
+                              command=lambda n=nom: self.choisir_fond(n))
+        menu.add_cascade(label="🖼  Fond de la roue", menu=fonds)
         menu.tk_popup(evenement.x_root, evenement.y_root)
 
     def choisir_fond(self, nom, sauver=True):
@@ -1290,7 +1297,7 @@ class Appli:
             try:
                 img = ImageOps.fit(Image.open(DOSSIER_FONDS / nom).convert("RGB"),
                                    (t + 2 * MARGE_FOND, t + 24 + MARGE_FOND // 3), Image.LANCZOS)
-                self.fond = ImageEnhance.Brightness(img).enhance(0.55)
+                self.fond = ImageEnhance.Brightness(img).enhance(0.85)   # déjà sombres : juste un peu
                 self.nom_fond = nom
             except (OSError, ValueError):
                 if sauver:
