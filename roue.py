@@ -59,8 +59,7 @@ SOMBRE = "#0b0c10"
 THEME = {"accent": OR, "contour": FOND2, "bord": "classique"}   # couleurs et style du bord de la roue
 BORDS = [("classique", "Classique"), ("vegetal", "Végétal (lianes et feuilles)"),
          ("runes", "Runes (pierre gravée)"), ("cristaux", "Cristaux")]
-ZOOMS = [(1.0, "Remplir la fenêtre"), (0.75, "Dézoomer un peu"), (0.45, "Dézoomer beaucoup"),
-         (0.0, "Image entière")]
+ESPACE_FOND = 500        # avec un fond : la fenêtre s'élargit, cette zone libre montre le sujet de l'image
 
 
 def melanger(c1, c2, t):
@@ -1253,6 +1252,9 @@ class Appli:
         self.fond = None                  # image de fond (PIL, déjà assombrie) ou None = fond sobre
         self.id_fond = self.canvas.create_image(0, 0, anchor="nw")
         self.fond_fenetre = tk.Label(self.root, bd=0, bg=FOND)   # image de fond de toute la fenêtre
+        self.vide_espace = tk.PhotoImage(width=ESPACE_FOND, height=1)
+        self.espace = tk.Label(self.root, image=self.vide_espace, bd=0, padx=0, pady=0, bg=FOND)
+        self.sujet_fond = (0.5, 0.5)
         self.source_fond = None
         self.photos_fond = {}
         self.signature_fond = None
@@ -1311,10 +1313,6 @@ class Appli:
         reglages.bind("<Button-1>", lambda e: self.menu_reglages(e))
         self.reglages = self.lire_reglages()
         THEME["bord"] = self.reglages.get("bord", "classique")
-        try:
-            self.zoom_fond = float(self.reglages.get("zoom", "1"))
-        except ValueError:
-            self.zoom_fond = 1.0
         self.choisir_fond(self.reglages.get("fond", ""), sauver=False)
         self.bouton_reprendre = tk.Label(self.root, text="", bg=FOND2, fg="#ffd54a", cursor="hand2",
                                          font=("Bahnschrift SemiBold", 10), padx=12, pady=6)
@@ -1427,12 +1425,6 @@ class Appli:
         fonds.add_separator()
         fonds.add_command(label="📁  Ouvrir le dossier « mes-fonds »", command=lambda: os.startfile(DOSSIER_MES_FONDS))
         menu.add_cascade(label="🖼  Fond de la roue", menu=fonds)
-        zooms = tk.Menu(menu, **style)
-        for valeur, titre in ZOOMS:
-            zooms.add_command(label=("✔  " if abs(valeur - self.zoom_fond) < 0.01 else "     ") + titre,
-                              command=lambda v=valeur: self.choisir_zoom(v))
-        menu.add_cascade(label="🔍  Taille de l'image", menu=zooms,
-                         state="normal" if self.source_fond is not None else "disabled")
         bords = tk.Menu(menu, **style)
         for cle, titre in BORDS:
             bords.add_command(label=("✔  " if cle == THEME["bord"] else "     ") + titre,
@@ -1460,42 +1452,45 @@ class Appli:
         except OSError:
             pass
 
-    def choisir_zoom(self, valeur):
-        self.zoom_fond = valeur
-        self.sauver_reglage("zoom", valeur)
-        self.signature_fond = None
-        self.habiller()
-
     def choisir_bord(self, cle):
         THEME["bord"] = cle
         self.sauver_reglage("bord", cle)
         if getattr(self, "base", None) is not None and not self.en_cours:
             self.preparer_roue(dore=getattr(self, "roue_doree", False))
 
-    def composer_fond(self, L, H):
-        """Image à la taille de la fenêtre. Dézoomée : l'image est plus petite, et le reste de la fenêtre est
-        prolongé avec une version très floue de la même image (les bords se fondent)."""
+    @staticmethod
+    def trouver_sujet(img):
+        """Où est le sujet principal de l'image (0..1, 0..1) : zones contrastées, détaillées, colorées, claires."""
         from PIL import ImageFilter
+        p = img.convert("RGB").resize((96, 96))
+        g = p.convert("L")
+        contraste = ImageChops.difference(g, g.filter(ImageFilter.GaussianBlur(8)))
+        bords = g.filter(ImageFilter.FIND_EDGES)
+        sat = p.convert("HSV").getchannel("S")
+        vals = sorted(((c * 1.0 + e * 0.5 + s_ * 0.15 + l * 0.35, i % 96, i // 96)
+                       for i, (c, e, s_, l) in enumerate(zip(contraste.getdata(), bords.getdata(),
+                                                             sat.getdata(), g.getdata()))), reverse=True)
+        top = vals[:len(vals) // 10]
+        return (sum(x for _, x, _ in top) / len(top) / 96, sum(y for _, _, y in top) / len(top) / 96)
+
+    def composer_fond(self, L, H):
+        """L'image remplit toute la fenêtre, placée pour que son sujet tombe dans la zone libre (pas sous la roue).
+        Si besoin, on zoome un peu (1,5x maximum) pour pouvoir la décaler."""
         src = self.source_fond
+        sx, sy = self.sujet_fond
+        cote_droit = sx >= 0.5
+        cible_x = L - ESPACE_FOND / 2 if cote_droit else ESPACE_FOND / 2
         couvrir = max(L / src.width, H / src.height)
-        contenir = min(L / src.width, H / src.height)
-        echelle = contenir + (couvrir - contenir) * self.zoom_fond
-        if echelle >= couvrir - 1e-3:
-            return ImageOps.fit(src, (L, H), Image.LANCZOS)
-        flou = ImageOps.fit(src, (L // 8, H // 8), Image.BILINEAR).filter(ImageFilter.GaussianBlur(6))
-        fond = ImageEnhance.Brightness(flou.resize((L, H), Image.BICUBIC)).enhance(0.75)
-        w, h = int(src.width * echelle), int(src.height * echelle)
-        image = src.resize((w, h), Image.LANCZOS)
-        if w > L or h > H:                               # encore plus grande que la fenêtre d'un côté : on recadre
-            x0, y0 = max(0, (w - L) // 2), max(0, (h - H) // 2)
-            image = image.crop((x0, y0, x0 + min(w, L), y0 + min(h, H)))
-            w, h = image.size
-        masque = Image.new("L", (w, h), 0)               # bords adoucis pour se fondre dans le flou
-        marge = max(4, min(w, h) // 12)
-        ImageDraw.Draw(masque).rectangle((marge, marge, w - marge, h - marge), fill=255)
-        masque = masque.filter(ImageFilter.GaussianBlur(marge / 2))
-        fond.paste(image, ((L - w) // 2, (H - h) // 2), masque)
-        return fond
+        # zoom minimal pour que le sujet puisse arriver au milieu de la zone libre
+        if cote_droit:
+            besoin = cible_x / (src.width * sx) if sx > 0 else couvrir
+        else:
+            besoin = (L - cible_x) / (src.width * (1 - sx)) if sx < 1 else couvrir
+        echelle = min(max(couvrir, besoin), couvrir * 1.5)
+        w, h = int(src.width * echelle + 0.5), int(src.height * echelle + 0.5)
+        x0 = int(min(max(sx * w - cible_x, 0), w - L))
+        y0 = int(min(max(sy * h - H / 2, 0), h - H))
+        return src.resize((w, h), Image.LANCZOS).crop((x0, y0, x0 + L, y0 + H))
 
     @staticmethod
     def couleurs_du_fond(img):
@@ -1530,6 +1525,15 @@ class Appli:
                     self.etat.config(text=f"🖼 Impossible d'ouvrir l'image « {nom} »")
         if self.source_fond is None:
             THEME["accent"], THEME["contour"] = OR, FOND2
+            self.espace.pack_forget()
+        else:
+            # la fenêtre s'élargit du côté où se trouve le sujet de l'image : la roue ne le cache plus
+            self.sujet_fond = self.trouver_sujet(self.source_fond)
+            cote = "right" if self.sujet_fond[0] >= 0.5 else "left"
+            premier = [w for w in self.root.pack_slaves() if w is not self.espace]
+            self.espace.pack_forget()
+            self.espace.config(image=self.vide_espace)
+            self.espace.pack(side=cote, fill="y", before=premier[0] if premier else None)
         if sauver:
             self.sauver_reglage("fond", self.nom_fond)
         # couleurs : flèche, bouton LANCER, roue
@@ -1578,7 +1582,7 @@ class Appli:
         rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
         L, H = self.root.winfo_width(), self.root.winfo_height()
         geo = lambda w: (w.winfo_rootx() - rx, w.winfo_rooty() - ry, w.winfo_width(), w.winfo_height())
-        signature = (L, H, self.nom_fond, self.zoom_fond, tuple((str(w), geo(w)) for w in widgets + [self.canvas]))
+        signature = (L, H, self.nom_fond, tuple((str(w), geo(w)) for w in widgets + [self.canvas]))
         if signature == self.signature_fond:
             return
         self.signature_fond = signature
