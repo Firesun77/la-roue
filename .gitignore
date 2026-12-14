@@ -12,3 +12,5 @@ __pycache__/
 *.lnk
 JACKPOT.txt
 session-restante.txt
+fonds/
+fond.txt

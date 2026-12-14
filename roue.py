@@ -28,7 +28,7 @@ import tkinter as tk
 import winsound
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageTk
+from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps, ImageTk
 
 DOSSIER = Path(__file__).parent
 SONS = DOSSIER / "sons"
@@ -37,6 +37,10 @@ FICHIER_FENETRE = DOSSIER / "fenetre.txt"
 FICHIER_PERSO = DOSSIER / "perso.txt"         # réglages propres à ce PC (volumes…), jamais mis à jour
 FICHIER_SURPRISE = DOSSIER / "surprise.txt"   # se souvient si le mode surprise était coché
 FICHIER_RESTE = DOSSIER / "session-restante.txt"  # temps restant d'une session arrêtée avant la fin
+DOSSIER_FONDS = DOSSIER / "fonds"            # images de fond (propres à ce PC, jamais partagées)
+FICHIER_FOND = DOSSIER / "fond.txt"           # fond choisi sur ce PC
+FORMATS_FOND = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+MARGE_FOND = 90                               # avec un fond : la zone de la roue s'élargit pour bien voir l'image
 FICHIER_LOG = DOSSIER / "log-video.txt"   # journal des vidéos, pour comprendre un problème
 CACHE = DOSSIER / "cache"                 # son des vidéos, récupéré une seule fois puis lu en local
 
@@ -1126,6 +1130,9 @@ class Appli:
         self.canvas = tk.Canvas(self.root, width=t, height=t + 24, bg=FOND, highlightthickness=0)
         self.canvas.pack(padx=24)
         self.img_roue = None
+        self.img_fond = None
+        self.fond = None                  # image de fond (PIL, déjà assombrie) ou None = fond sobre
+        self.id_fond = self.canvas.create_image(-MARGE_FOND, 0, anchor="nw")
         self.id_roue = self.canvas.create_image(t / 2, t / 2 + 24)
         self.img_fleche = ImageTk.PhotoImage(dessiner_fleche())
         self.canvas.create_image(t / 2, 32, image=self.img_fleche)
@@ -1173,6 +1180,14 @@ class Appli:
                     highlightthickness=0, bd=0, relief="flat", font=("Bahnschrift", 10), cursor="hand2")
         menu["menu"].config(bg=FOND2, fg=CREME, activebackground=OR, font=("Bahnschrift", 10))
         menu.pack(side="left", padx=(4, 0))
+        bouton_fond = tk.Label(ligne_surprise, text="   🖼 Fond", bg=FOND, fg=CREME, cursor="hand2",
+                               font=("Bahnschrift", 10, "bold"))
+        bouton_fond.pack(side="left")
+        bouton_fond.bind("<Button-1>", lambda e: self.menu_fond(e))
+        try:
+            self.choisir_fond(FICHIER_FOND.read_text(encoding="utf-8").strip(), sauver=False)
+        except OSError:
+            pass
         self.bouton_reprendre = tk.Label(self.root, text="", bg=FOND2, fg="#ffd54a", cursor="hand2",
                                          font=("Bahnschrift SemiBold", 10), padx=12, pady=6)
         self.bouton_reprendre.bind("<Button-1>", lambda e: self.reprendre_session())
@@ -1231,6 +1246,7 @@ class Appli:
         self.roue_doree = dore
         self.roue_speciale = liste is not None        # roue réduite (surenchère) : à redessiner ensuite
         roue = dessiner_roue(liste if liste is not None else (self.effets_or if dore else self.effets), self.ROUE, dore)
+        self.base_rgba = roue                            # gardée pour poser la roue sur une image de fond
         self.base = Image.new("RGB", roue.size, FOND)   # image opaque : rotation et affichage plus rapides
         self.base.paste(roue, (0, 0), roue)
         if self.img_roue is None:
@@ -1239,9 +1255,59 @@ class Appli:
         self.afficher()
 
     def afficher(self, rapide=False):
-        img = self.base.rotate(self.angle, resample=Image.BILINEAR if rapide else Image.BICUBIC,
-                               fillcolor=FOND)
+        filtre = Image.BILINEAR if rapide else Image.BICUBIC
+        if self.fond is None:
+            img = self.base.rotate(self.angle, resample=filtre, fillcolor=FOND)
+        else:                                            # la roue tourne, le fond derrière reste immobile
+            tournee = self.base_rgba.rotate(self.angle, resample=filtre)
+            img = self.fond.crop((MARGE_FOND, 24, MARGE_FOND + self.ROUE, 24 + self.ROUE))
+            img.paste(tournee, (0, 0), tournee)
         self.img_roue.paste(img)
+
+    # ---------- fond d'écran de la roue (réglage propre à ce PC) ----------
+    def menu_fond(self, evenement):
+        DOSSIER_FONDS.mkdir(exist_ok=True)
+        menu = tk.Menu(self.root, tearoff=0, bg=FOND2, fg=CREME, activebackground=OR, font=("Bahnschrift", 10))
+        actuel = getattr(self, "nom_fond", "")
+        menu.add_command(label=("✔ " if not actuel else "    ") + "Sobre (par défaut)",
+                         command=lambda: self.choisir_fond(""))
+        images = sorted(f.name for f in DOSSIER_FONDS.iterdir() if f.suffix.lower() in FORMATS_FOND)
+        if images:
+            menu.add_separator()
+        for nom in images:
+            menu.add_command(label=("✔ " if nom == actuel else "    ") + nom.rsplit(".", 1)[0],
+                             command=lambda n=nom: self.choisir_fond(n))
+        menu.add_separator()
+        menu.add_command(label="📁 Ouvrir le dossier des fonds (mets-y tes images)",
+                         command=lambda: os.startfile(DOSSIER_FONDS))
+        menu.tk_popup(evenement.x_root, evenement.y_root)
+
+    def choisir_fond(self, nom, sauver=True):
+        """Image de fond derrière la roue, recadrée et assombrie pour que la roue reste lisible."""
+        t = self.ROUE
+        self.fond, self.nom_fond = None, ""
+        if nom:
+            try:
+                img = ImageOps.fit(Image.open(DOSSIER_FONDS / nom).convert("RGB"),
+                                   (t + 2 * MARGE_FOND, t + 24 + MARGE_FOND // 3), Image.LANCZOS)
+                self.fond = ImageEnhance.Brightness(img).enhance(0.55)
+                self.nom_fond = nom
+            except (OSError, ValueError):
+                if sauver:
+                    self.etat.config(text=f"🖼 Impossible d'ouvrir l'image « {nom} »")
+        self.img_fond = ImageTk.PhotoImage(self.fond) if self.fond else None
+        self.canvas.itemconfig(self.id_fond, image=self.img_fond or "")
+        m = MARGE_FOND if self.fond else 0           # on élargit la zone (mêmes coordonnées grâce à scrollregion)
+        h = t + 24 + (MARGE_FOND // 3 if self.fond else 0)
+        self.canvas.config(width=t + 2 * m, height=h, scrollregion=(-m, 0, t + m, h))
+        self.canvas.pack_configure(padx=0 if self.fond else 24)
+        if sauver:
+            try:
+                FICHIER_FOND.write_text(self.nom_fond, encoding="utf-8")
+            except OSError:
+                pass
+        if getattr(self, "base", None) is not None:
+            self.afficher()
 
     def surveiller_fichier(self):
         """Redessine la roue dès que effets.txt est enregistré."""
@@ -1295,6 +1361,7 @@ class Appli:
                      for montant, r, w in JACKPOT]
             self.roue_speciale = True
             roue = dessiner_roue_jackpot(liste, self.ROUE)
+            self.base_rgba = roue
             self.base = Image.new("RGB", roue.size, FOND)
             self.base.paste(roue, (0, 0), roue)
             arc = True          # même mise en scène : longue, tremblante
@@ -1306,6 +1373,7 @@ class Appli:
                 liste = liste + [{"nom": "Surprise !", "type": "surprise", "valeur": "", "rarete": "mythique", "poids": 1}]
             self.roue_speciale = True
             roue = dessiner_roue_lave(liste, self.ROUE)
+            self.base_rgba = roue
             self.base = Image.new("RGB", roue.size, FOND)
             self.base.paste(roue, (0, 0), roue)
         elif min_rang and not dore:
