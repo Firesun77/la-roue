@@ -37,13 +37,9 @@ FICHIER_FENETRE = DOSSIER / "fenetre.txt"
 FICHIER_PERSO = DOSSIER / "perso.txt"         # réglages propres à ce PC (volumes…), jamais mis à jour
 FICHIER_SURPRISE = DOSSIER / "surprise.txt"   # se souvient si le mode surprise était coché
 FICHIER_RESTE = DOSSIER / "session-restante.txt"  # temps restant d'une session arrêtée avant la fin
-DOSSIER_FONDS = DOSSIER / "illustrations"    # illustrations de fond fournies avec la roue (mises à jour)
 DOSSIER_MES_FONDS = DOSSIER / "mes-fonds"     # images perso de ce PC (jamais envoyées sur GitHub)
 FICHIER_FOND = DOSSIER / "fond.txt"           # fond choisi sur ce PC
 FORMATS_FOND = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
-NOMS_FONDS = {"tactique-neon": "Tactique néon", "oeufs-legendaires": "Œufs légendaires",
-              "arene-mystique": "Arène mystique", "nuit-etoilee": "Nuit étoilée"}
-MARGE_FOND = 90                               # avec un fond : la zone de la roue s'élargit pour bien voir l'image
 FICHIER_LOG = DOSSIER / "log-video.txt"   # journal des vidéos, pour comprendre un problème
 CACHE = DOSSIER / "cache"                 # son des vidéos, récupéré une seule fois puis lu en local
 
@@ -61,6 +57,11 @@ OR = "#ff5a5f"        # couleur d'accent (corail)
 CREME = "#f2f3f7"     # texte clair
 SOMBRE = "#0b0c10"
 THEME = {"accent": OR, "contour": FOND2}      # couleurs de la roue, adaptées au fond choisi
+
+
+def eclaircir(hexa, f=0.25):
+    r, g, b = (int(hexa[i:i + 2], 16) for i in (1, 3, 5))
+    return "#%02x%02x%02x" % tuple(int(v + (255 - v) * f) for v in (r, g, b))
 DISCRET = "#8a90a2"      # texte discret
 PARTS = ["#ff5a5f", "#ffb400", "#00c2a8", "#3a86ff", "#ff6fb5", "#8ac926", "#ff8c42", "#5c677d"]
 
@@ -741,7 +742,7 @@ def dessiner_roue(effets, taille, dore=False, arcenciel=False):
     # anneau extérieur sombre + fin liseré d'accent
     d.ellipse((0, 0, S - 1, S - 1), fill=THEME["contour"])
     anneau = 22 * k
-    d.ellipse((anneau - 3 * k, anneau - 3 * k, S - anneau + 3 * k, S - anneau + 3 * k),
+    d.ellipse((anneau - 4 * k, anneau - 4 * k, S - anneau + 4 * k, S - anneau + 4 * k),
               fill="#ffd54a" if dore else THEME["accent"])
     d.ellipse((anneau, anneau, S - anneau, S - anneau), fill=SOMBRE)
     # parts
@@ -793,7 +794,7 @@ def dessiner_roue(effets, taille, dore=False, arcenciel=False):
         a = math.radians(j * 5)
         r1, r2 = rm - 2.5 * k, rm + 2.5 * k
         d.line((c + math.cos(a) * r1, c + math.sin(a) * r1, c + math.cos(a) * r2, c + math.sin(a) * r2),
-               fill="#3a3f4d", width=int(1.5 * k))
+               fill="#3a3f4d" if THEME["accent"] == OR else THEME["accent"], width=int(1.5 * k))
     for i, (a0, ext) in enumerate(parts):
         a = math.radians(a0)
         x, y = c + math.cos(a) * rm, c + math.sin(a) * rm
@@ -974,7 +975,7 @@ def dessiner_roue_lave(liste, taille):
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     d.ellipse((0, 0, S - 1, S - 1), fill="#0a0606")
-    d.ellipse((anneau - 3 * k, anneau - 3 * k, S - anneau + 3 * k, S - anneau + 3 * k), fill="#7a1a08")
+    d.ellipse((anneau - 4 * k, anneau - 4 * k, S - anneau + 4 * k, S - anneau + 4 * k), fill="#7a1a08")
     img.alpha_composite(dans_disque(lave, S, r_int))
     d = ImageDraw.Draw(img)
     for (a0, ext), e in zip(parts, liste):
@@ -1035,7 +1036,7 @@ def dessiner_roue_jackpot(liste, taille):
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     d.ellipse((0, 0, S - 1, S - 1), fill=FOND2)
-    d.ellipse((anneau - 3 * k, anneau - 3 * k, S - anneau + 3 * k, S - anneau + 3 * k), fill="#ffd54a")
+    d.ellipse((anneau - 4 * k, anneau - 4 * k, S - anneau + 4 * k, S - anneau + 4 * k), fill="#ffd54a")
     img.alpha_composite(dans_disque(texture_holo(S, k), S, r_int))
     d = ImageDraw.Draw(img)
     parts = angles(liste)
@@ -1136,7 +1137,11 @@ class Appli:
         self.img_roue = None
         self.img_fond = None
         self.fond = None                  # image de fond (PIL, déjà assombrie) ou None = fond sobre
-        self.id_fond = self.canvas.create_image(-MARGE_FOND, 0, anchor="nw")
+        self.id_fond = self.canvas.create_image(0, 0, anchor="nw")
+        self.fond_fenetre = tk.Label(self.root, bd=0, bg=FOND)   # image de fond de toute la fenêtre
+        self.source_fond = None
+        self.photos_fond = {}
+        self.signature_fond = None
         self.id_roue = self.canvas.create_image(t / 2, t / 2 + 24)
         self.img_fleche = ImageTk.PhotoImage(dessiner_fleche())
         self.id_fleche = self.canvas.create_image(t / 2, 32, image=self.img_fleche)
@@ -1146,14 +1151,14 @@ class Appli:
                                  font=("Bahnschrift SemiBold", 20))
         self.resultat.pack(pady=(10, 8))
 
-        barre = tk.Frame(self.root, bg=FOND)
+        barre = tk.Label(self.root, bg=FOND)
         barre.pack(pady=(0, 6))
         self.bouton(barre, "LANCER", self.lancer, gros=True).pack(side="left", padx=6)
         self.bouton(barre, "Tout annuler", self.panique).pack(side="left", padx=6)
 
         # MODE TEST caché (Ctrl + Maj + F12 dans la fenêtre) : bouton Effets + forcer le résultat
-        self.panneau_test = tk.Frame(self.root, bg=FOND)
-        ligne_force = tk.Frame(self.panneau_test, bg=FOND)
+        self.panneau_test = tk.Label(self.root, bg=FOND)
+        ligne_force = tk.Label(self.panneau_test, bg=FOND)
         ligne_force.pack(side="left")
         self.bouton(self.panneau_test, "Effets", self.ouvrir_effets).pack(side="left", padx=(10, 0))
         tk.Label(ligne_force, text="Forcer l'effet :", bg=FOND, fg=CREME,
@@ -1169,7 +1174,7 @@ class Appli:
             text="" if self.force.get().startswith("Aucun") else f"🎯 La roue tombera sur « {self.force.get()} »"))
 
         self.surprise = tk.BooleanVar(value=False)
-        ligne_surprise = tk.Frame(self.root, bg=FOND)
+        ligne_surprise = tk.Label(self.root, bg=FOND)
         ligne_surprise.pack(pady=(4, 2))
         tk.Checkbutton(ligne_surprise, text=f"Mode surprise ({SURPRISE_MIN} à {SURPRISE_MAX} min)",
                        variable=self.surprise, command=self.basculer_surprise, bg=FOND, fg=CREME,
@@ -1197,6 +1202,7 @@ class Appli:
         self.bouton_reprendre = tk.Label(self.root, text="", bg=FOND2, fg="#ffd54a", cursor="hand2",
                                          font=("Bahnschrift SemiBold", 10), padx=12, pady=6)
         self.bouton_reprendre.bind("<Button-1>", lambda e: self.reprendre_session())
+        self.bouton_reprendre.opaque = True
         try:
             morceaux = FICHIER_SURPRISE.read_text().split()
             fin = float(morceaux[1]) if len(morceaux) > 1 else 0
@@ -1215,6 +1221,8 @@ class Appli:
         self.etat.pack(pady=(0, 12))
         self.remplir_menu_session()
         self.root.bind("<Control-Shift-F12>", lambda e: self.basculer_mode_test())
+        self.root.bind("<Configure>", self.plus_tard_habiller, add="+")   # fond d'image : suit la mise en page
+        self.root.after(300, self.habiller)
 
         self.effets, erreurs = lire_effets()
         if erreurs:
@@ -1228,12 +1236,16 @@ class Appli:
 
     def bouton(self, parent, texte, action, gros=False):
         b = tk.Label(parent, text=texte, cursor="hand2",
-                     bg=OR if gros else FOND2, fg="white" if gros else CREME,
+                     bg=THEME["accent"] if gros else FOND2,
+                     fg=(SOMBRE if clair(THEME["accent"]) else "white") if gros else CREME,
                      font=("Bahnschrift SemiBold", 15) if gros else ("Bahnschrift", 11, "bold"),
                      padx=26 if gros else 16, pady=9 if gros else 11)
+        b.opaque = True                               # les boutons gardent leur couleur sur un fond d'image
         b.bind("<Button-1>", lambda e: action())
-        b.bind("<Enter>", lambda e: b.config(bg="#ff7a7e" if gros else "#272b36"))
-        b.bind("<Leave>", lambda e: b.config(bg=OR if gros else FOND2))
+        b.bind("<Enter>", lambda e: b.config(bg=eclaircir(THEME["accent"]) if gros else "#272b36"))
+        b.bind("<Leave>", lambda e: b.config(bg=THEME["accent"] if gros else FOND2))
+        if gros:
+            self.boutons_accent = getattr(self, "boutons_accent", []) + [b]
         return b
 
     # ---------------------------------------------------------------- roue
@@ -1266,7 +1278,7 @@ class Appli:
             img = self.base.rotate(self.angle, resample=filtre, fillcolor=FOND)
         else:                                            # la roue tourne, le fond derrière reste immobile
             tournee = self.base_rgba.rotate(self.angle, resample=filtre)
-            img = self.fond.crop((MARGE_FOND, 24, MARGE_FOND + self.ROUE, 24 + self.ROUE))
+            img = self.fond.crop((0, 24, self.ROUE, 24 + self.ROUE))
             img.paste(tournee, (0, 0), tournee)
         self.img_roue.paste(img)
 
@@ -1281,7 +1293,7 @@ class Appli:
         fonds.add_command(label=("✔  " if not actuel else "     ") + "Sobre (par défaut)",
                           command=lambda: self.choisir_fond(""))
         DOSSIER_MES_FONDS.mkdir(exist_ok=True)
-        for dossier, titre in ((DOSSIER_FONDS, "Illustrations de la roue"), (DOSSIER_MES_FONDS, "Mes fonds")):
+        for dossier, titre in ((DOSSIER_MES_FONDS, "Mes fonds"),):
             try:
                 images = sorted(f.name for f in dossier.iterdir() if f.suffix.lower() in FORMATS_FOND)
             except OSError:
@@ -1293,7 +1305,7 @@ class Appli:
             for nom in images:
                 chemin = f"{dossier.name}/{nom}"
                 court = nom.rsplit(".", 1)[0]
-                fonds.add_command(label=("✔  " if chemin == actuel else "     ") + NOMS_FONDS.get(court, court),
+                fonds.add_command(label=("✔  " if chemin == actuel else "     ") + court,
                                   command=lambda c=chemin: self.choisir_fond(c))
         fonds.add_separator()
         fonds.add_command(label="📁  Ouvrir le dossier « mes-fonds »", command=lambda: os.startfile(DOSSIER_MES_FONDS))
@@ -1319,63 +1331,110 @@ class Appli:
         return hexa(accent), hexa(contour)
 
     def choisir_fond(self, nom, sauver=True):
-        """Image de fond derrière la roue (fixe ou GIF animé), recadrée ; la roue prend ses couleurs."""
-        t = self.ROUE
-        taille = (t + 2 * MARGE_FOND, t + 24 + MARGE_FOND // 3)
-        self.fond, self.nom_fond, self.images_fond = None, "", []
-        self.index_fond = getattr(self, "index_fond", 0) + 1        # arrête l'animation précédente
+        """Image de fond de TOUTE la fenêtre ; la roue, la flèche et le bouton LANCER prennent ses couleurs."""
+        self.source_fond, self.nom_fond = None, ""
         if nom:
-            chemin = DOSSIER / nom if "/" in nom else DOSSIER_FONDS / nom
+            chemin = DOSSIER / nom if "/" in nom else DOSSIER_MES_FONDS / nom
             try:
-                source = Image.open(chemin)
-                perso = chemin.parent == DOSSIER_MES_FONDS
-                lum = 0.6 if perso else 0.85             # images perso souvent claires : on assombrit plus
-                durees = []
-                for i in range(min(getattr(source, "n_frames", 1), 120)):
-                    source.seek(i)
-                    img = ImageOps.fit(source.convert("RGB"), taille, Image.LANCZOS)
-                    self.images_fond.append(ImageEnhance.Brightness(img).enhance(lum))
-                    durees.append(max(20, source.info.get("duration", 80) or 80))
-                self.fond = self.images_fond[0]
+                img = Image.open(chemin).convert("RGB")          # (GIF : première image)
+                self.source_fond = ImageEnhance.Brightness(img).enhance(0.6)
                 self.nom_fond = nom
-                THEME["accent"], THEME["contour"] = self.couleurs_du_fond(self.fond)
+                THEME["accent"], THEME["contour"] = self.couleurs_du_fond(self.source_fond)
             except (OSError, ValueError):
-                self.images_fond = []
                 if sauver:
                     self.etat.config(text=f"🖼 Impossible d'ouvrir l'image « {nom} »")
-        if not self.fond:
+        if self.source_fond is None:
             THEME["accent"], THEME["contour"] = OR, FOND2
-        self.img_fond = ImageTk.PhotoImage(self.fond) if self.fond else None
-        self.canvas.itemconfig(self.id_fond, image=self.img_fond or "")
-        m = MARGE_FOND if self.fond else 0           # on élargit la zone (mêmes coordonnées grâce à scrollregion)
-        h = t + 24 + (MARGE_FOND // 3 if self.fond else 0)
-        self.canvas.config(width=t + 2 * m, height=h, scrollregion=(-m, 0, t + m, h))
-        self.canvas.pack_configure(padx=0 if self.fond else 24)
         if sauver:
             try:
                 FICHIER_FOND.write_text(self.nom_fond, encoding="utf-8")
             except OSError:
                 pass
-        # la flèche et la roue reprennent les couleurs du fond
-        self.img_fleche_pil = dessiner_fleche()
-        if hasattr(self, "id_fleche"):
-            self.img_fleche = ImageTk.PhotoImage(self.img_fleche_pil)
-            self.canvas.itemconfig(self.id_fleche, image=self.img_fleche)
+        # couleurs : flèche, bouton LANCER, roue
+        self.img_fleche = ImageTk.PhotoImage(dessiner_fleche())
+        self.canvas.itemconfig(self.id_fleche, image=self.img_fleche)
+        for b in getattr(self, "boutons_accent", []):
+            b.config(bg=THEME["accent"], fg=SOMBRE if clair(THEME["accent"]) else "white")
         if getattr(self, "base", None) is not None and not self.en_cours:
             self.preparer_roue(dore=getattr(self, "roue_doree", False))
-        if len(self.images_fond) > 1:
-            self.animer_fond(self.index_fond, 0, durees)
+        self.signature_fond = None
+        self.habiller()
 
-    def animer_fond(self, jeton, i, durees):
-        """GIF animé : on change l'image de fond ; la roue est recomposée par-dessus."""
-        if jeton != self.index_fond or not self.images_fond:
+    def widgets_a_habiller(self, parent=None):
+        for w in (parent or self.root).winfo_children():
+            if w in (self.canvas, self.fond_fenetre) or isinstance(w, (tk.Toplevel, tk.Menu, tk.Menubutton)) \
+                    or getattr(w, "opaque", False) or not w.winfo_ismapped():
+                continue
+            yield w
+            yield from self.widgets_a_habiller(w)
+
+    def habiller(self, *_):
+        """Pose le morceau d'image qui se trouve derrière chaque texte : la fenêtre entière a l'image en fond."""
+        if self.source_fond is None:
+            if self.photos_fond:
+                for w in list(self.photos_fond):
+                    if isinstance(w, str):
+                        continue
+                    try:
+                        w.config(bg=FOND, activebackground=FOND) if isinstance(w, tk.Checkbutton) \
+                            else w.config(image="", bg=FOND)
+                    except tk.TclError:
+                        pass
+                self.photos_fond.clear()
+                self.fond_fenetre.place_forget()
+                self.canvas.itemconfig(self.id_fond, image="")
+                self.fond = None
+                if getattr(self, "base", None) is not None:
+                    self.afficher()
             return
-        i %= len(self.images_fond)
-        self.fond = self.images_fond[i]
-        self.img_fond.paste(self.fond)
-        if not self.en_cours and getattr(self, "base", None) is not None:
-            self.afficher()                          # pendant un tour, la roue se redessine déjà toute seule
-        self.root.after(durees[i], lambda: self.animer_fond(jeton, i + 1, durees))
+        self.root.update_idletasks()
+        widgets = list(self.widgets_a_habiller())
+        for w in widgets:                              # pas de bordure : la taille reste stable
+            if isinstance(w, tk.Label) and (int(float(w.cget("bd"))) or int(float(w.cget("highlightthickness")))):
+                w.config(bd=0, highlightthickness=0)
+        self.root.update_idletasks()
+        rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+        L, H = self.root.winfo_width(), self.root.winfo_height()
+        geo = lambda w: (w.winfo_rootx() - rx, w.winfo_rooty() - ry, w.winfo_width(), w.winfo_height())
+        signature = (L, H, self.nom_fond, tuple((str(w), geo(w)) for w in widgets + [self.canvas]))
+        if signature == self.signature_fond:
+            return
+        self.signature_fond = signature
+        complet = ImageOps.fit(self.source_fond, (L, H), Image.LANCZOS)
+        photos = {"fenetre": ImageTk.PhotoImage(complet)}
+        self.fond_fenetre.config(image=photos["fenetre"])
+        self.fond_fenetre.place(x=0, y=0, relwidth=1, relheight=1)
+        self.fond_fenetre.lower()
+        for w in widgets:
+            x, y, lw, lh = geo(w)
+            if isinstance(w, tk.Checkbutton):          # case à cocher : simple couleur moyenne derrière
+                moy = complet.crop((x, y, x + lw, y + lh)).resize((1, 1), Image.BOX).getpixel((0, 0))
+                w.config(bg="#%02x%02x%02x" % moy, activebackground="#%02x%02x%02x" % moy)
+                photos[w] = None
+                continue
+            px, py = int(float(w.cget("padx"))), int(float(w.cget("pady")))
+            box = (x + px, y + py, x + lw - px, y + lh - py)
+            if box[2] - box[0] < 1 or box[3] - box[1] < 1:
+                continue
+            morceau = complet.crop(box)
+            moy = "#%02x%02x%02x" % morceau.resize((1, 1), Image.BOX).getpixel((0, 0))
+            photos[w] = ImageTk.PhotoImage(morceau)
+            w.config(image=photos[w], compound="center", bg=moy)    # le bord éventuel se fond dans l'image
+        cx, cy, cw, ch = geo(self.canvas)
+        self.fond = complet.crop((cx, cy, cx + cw, cy + ch))
+        self.img_fond = ImageTk.PhotoImage(self.fond)
+        self.canvas.itemconfig(self.id_fond, image=self.img_fond)
+        self.photos_fond = photos
+        if getattr(self, "base", None) is not None and not self.en_cours:
+            self.afficher()
+
+    def plus_tard_habiller(self, _=None):
+        """La mise en page a changé (texte plus long, bouton qui apparaît…) : on recolle le fond, sans s'emballer."""
+        if self.source_fond is None:
+            return
+        if getattr(self, "attente_habiller", None):
+            self.root.after_cancel(self.attente_habiller)
+        self.attente_habiller = self.root.after(120, self.habiller)
 
     def surveiller_fichier(self):
         """Redessine la roue dès que effets.txt est enregistré."""

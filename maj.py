@@ -18,7 +18,7 @@ DOSSIER = Path(__file__).parent
 
 # seuls ces fichiers sont mis à jour (lancer.bat et installer.bat restent tels quels)
 A_METTRE_A_JOUR = {"roue.py", "maj.py", "demarrer.py", "effets.txt", "requirements.txt", "LISEZMOI.md"}
-DOSSIERS_A_METTRE_A_JOUR = {"sons", "illustrations"}
+DOSSIERS_A_METTRE_A_JOUR = {"sons"}
 
 
 def lire(url):
@@ -33,8 +33,7 @@ def main():
     try:
         sha = json.loads(lire(f"https://api.github.com/repos/{DEPOT}/commits/{BRANCHE}"))["sha"]
         fichier_version = DOSSIER / "version.txt"
-        complet = all((DOSSIER / d).is_dir() for d in DOSSIERS_A_METTRE_A_JOUR)   # nouveau dossier ? on le récupère
-        if complet and fichier_version.exists() and fichier_version.read_text().strip() == sha:
+        if fichier_version.exists() and fichier_version.read_text().strip() == sha:
             print("La Roue est déjà à jour.")
             return
         print("Nouvelle version de La Roue, mise à jour…")
