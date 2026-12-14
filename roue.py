@@ -1474,23 +1474,8 @@ class Appli:
         return (sum(x for _, x, _ in top) / len(top) / 96, sum(y for _, _, y in top) / len(top) / 96)
 
     def composer_fond(self, L, H):
-        """L'image remplit toute la fenêtre, placée pour que son sujet tombe dans la zone libre (pas sous la roue).
-        Si besoin, on zoome un peu (1,5x maximum) pour pouvoir la décaler."""
-        src = self.source_fond
-        sx, sy = self.sujet_fond
-        cote_droit = sx >= 0.5
-        cible_x = L - ESPACE_FOND / 2 if cote_droit else ESPACE_FOND / 2
-        couvrir = max(L / src.width, H / src.height)
-        # zoom minimal pour que le sujet puisse arriver au milieu de la zone libre
-        if cote_droit:
-            besoin = cible_x / (src.width * sx) if sx > 0 else couvrir
-        else:
-            besoin = (L - cible_x) / (src.width * (1 - sx)) if sx < 1 else couvrir
-        echelle = min(max(couvrir, besoin), couvrir * 1.5)
-        w, h = int(src.width * echelle + 0.5), int(src.height * echelle + 0.5)
-        x0 = int(min(max(sx * w - cible_x, 0), w - L))
-        y0 = int(min(max(sy * h - H / 2, 0), h - H))
-        return src.resize((w, h), Image.LANCZOS).crop((x0, y0, x0 + L, y0 + H))
+        """L'image remplit la fenêtre (même taille qu'en sobre). Faite avec le gabarit, elle tombe pile autour de la roue."""
+        return ImageOps.fit(self.source_fond, (L, H), Image.LANCZOS)
 
     @staticmethod
     def couleurs_du_fond(img):
@@ -1526,14 +1511,6 @@ class Appli:
         if self.source_fond is None:
             THEME["accent"], THEME["contour"] = OR, FOND2
             self.espace.pack_forget()
-        else:
-            # la fenêtre s'élargit du côté où se trouve le sujet de l'image : la roue ne le cache plus
-            self.sujet_fond = self.trouver_sujet(self.source_fond)
-            cote = "right" if self.sujet_fond[0] >= 0.5 else "left"
-            premier = [w for w in self.root.pack_slaves() if w is not self.espace]
-            self.espace.pack_forget()
-            self.espace.config(image=self.vide_espace)
-            self.espace.pack(side=cote, fill="y", before=premier[0] if premier else None)
         if sauver:
             self.sauver_reglage("fond", self.nom_fond)
         # couleurs : flèche, bouton LANCER, roue
