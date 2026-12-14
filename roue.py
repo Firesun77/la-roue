@@ -97,7 +97,7 @@ FOND2 = "#1c1f27"     # boutons secondaires
 OR = "#ff5a5f"        # couleur d'accent (corail)
 CREME = "#f2f3f7"     # texte clair
 SOMBRE = "#0b0c10"
-THEME = {"accent": OR, "contour": FOND2, "bord": "classique"}   # couleurs et style du bord de la roue
+THEME = {"accent": OR, "contour": FOND2, "bord": "classique", "bouton": FOND2}   # couleurs adaptées au fond
 BORDS = [("classique", "Classique"), ("vegetal", "Végétal (lianes et feuilles)"),
          ("runes", "Runes (pierre gravée)"), ("cristaux", "Cristaux")]
 MARGE_ROUE = 95          # marge à gauche et à droite de la roue (place pour le décor des fonds) : fenêtre de 660 px
@@ -235,7 +235,7 @@ def police(taille: int, gras=True):
         return f
     except OSError:
         pass
-    for nom in ("segoeuib.ttf", "arialbd.ttf"):
+    for nom in ("segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"):
         try:
             return ImageFont.truetype(nom, taille)
         except OSError:
@@ -1274,10 +1274,8 @@ class Appli:
         self.prochaine_surprise = None
         self.angle = 0.0
 
-        tk.Label(self.root, text="LA ROUE", bg=FOND, fg=CREME,
-                 font=("Bahnschrift SemiBold", 30)).pack(pady=(14, 0))
-        tk.Label(self.root, text="Ctrl+Alt+R : lancer    ·    Ctrl+Alt+S : tout annuler",
-                 bg=FOND, fg=DISCRET, font=("Bahnschrift", 10)).pack(pady=(0, 2))
+        self.titre = tk.Label(self.root, text="LA ROUE", bg=FOND, fg=CREME, font=("Bahnschrift SemiBold", 30))
+        self.titre.pack(pady=(14, 4))                 # (les raccourcis sont dans le menu ⚙)
         self.chrono = tk.Label(self.root, text="", bg=FOND, fg="#ffd54a", font=("Bahnschrift SemiBold", 13))
         self.chrono.pack(pady=(0, 4))
         self.fin_session = None
@@ -1355,7 +1353,7 @@ class Appli:
         if self.reglages.get("code") and FICHIER_PACK.exists():
             self.fonds_partages = ouvrir_pack(self.reglages["code"]) or {}
         self.choisir_fond(self.reglages.get("fond", ""), sauver=False)
-        self.bouton_reprendre = tk.Label(self.root, text="", bg=FOND2, fg="#ffd54a", cursor="hand2",
+        self.bouton_reprendre = tk.Label(self.root, text="", bg=THEME["bouton"], fg="#ffd54a", cursor="hand2",
                                          font=("Bahnschrift SemiBold", 10), padx=12, pady=6)
         self.bouton_reprendre.bind("<Button-1>", lambda e: self.reprendre_session())
         self.bouton_reprendre.opaque = True
@@ -1392,16 +1390,18 @@ class Appli:
 
     def bouton(self, parent, texte, action, gros=False):
         b = tk.Label(parent, text=texte, cursor="hand2",
-                     bg=THEME["accent"] if gros else FOND2,
+                     bg=THEME["accent"] if gros else THEME["bouton"],
                      fg=(SOMBRE if clair(THEME["accent"]) else "white") if gros else CREME,
                      font=("Bahnschrift SemiBold", 15) if gros else ("Bahnschrift", 11, "bold"),
                      padx=26 if gros else 16, pady=9 if gros else 11)
         b.opaque = True                               # les boutons gardent leur couleur sur un fond d'image
         b.bind("<Button-1>", lambda e: action())
-        b.bind("<Enter>", lambda e: b.config(bg=eclaircir(THEME["accent"]) if gros else "#272b36"))
-        b.bind("<Leave>", lambda e: b.config(bg=THEME["accent"] if gros else FOND2))
+        b.bind("<Enter>", lambda e: b.config(bg=eclaircir(THEME["accent"]) if gros else eclaircir(THEME["bouton"], 0.1)))
+        b.bind("<Leave>", lambda e: b.config(bg=THEME["accent"] if gros else THEME["bouton"]))
         if gros:
             self.boutons_accent = getattr(self, "boutons_accent", []) + [b]
+        else:
+            self.boutons_secondaires = getattr(self, "boutons_secondaires", []) + [b]
         return b
 
     # ---------------------------------------------------------------- roue
@@ -1478,6 +1478,9 @@ class Appli:
             bords.add_command(label=("✔  " if cle == THEME["bord"] else "     ") + titre,
                               command=lambda c=cle: self.choisir_bord(c))
         menu.add_cascade(label="⭕  Bord de la roue", menu=bords)
+        menu.add_separator()
+        menu.add_command(label="⌨  Ctrl+Alt+R : lancer la roue", state="disabled")
+        menu.add_command(label="⌨  Ctrl+Alt+S : tout annuler", state="disabled")
         menu.tk_popup(evenement.x_root, evenement.y_root)
 
     def demander_code(self, titre, texte):
@@ -1637,6 +1640,16 @@ class Appli:
         self.canvas.itemconfig(self.id_fleche, image=self.img_fleche)
         for b in getattr(self, "boutons_accent", []):
             b.config(bg=THEME["accent"], fg=SOMBRE if clair(THEME["accent"]) else "white")
+        # autres boutons : sombres, légèrement teintés de la couleur du fond, avec un fin liseré
+        avec_fond = self.source_fond is not None
+        THEME["bouton"] = "#%02x%02x%02x" % melanger(melanger(THEME["contour"], "#000000", 0.25), THEME["accent"], 0.12) \
+            if avec_fond else FOND2
+        liseré = dict(highlightthickness=1, highlightbackground=THEME["accent"], highlightcolor=THEME["accent"]) \
+            if avec_fond else dict(highlightthickness=0)
+        for b in getattr(self, "boutons_secondaires", []) + [getattr(self, "bouton_reprendre", None)]:
+            if b is not None:
+                b.config(bg=THEME["bouton"], **liseré)
+        self.menu_session.config(bg=THEME["bouton"], activebackground=eclaircir(THEME["bouton"], 0.1), **liseré)
         if getattr(self, "base", None) is not None and not self.en_cours:
             self.preparer_roue(dore=getattr(self, "roue_doree", False))
         self.signature_fond = None
@@ -1650,9 +1663,51 @@ class Appli:
             yield w
             yield from self.widgets_a_habiller(w)
 
+    @staticmethod
+    def halo_sombre(img, force=0.55):
+        """Assombrit doucement le milieu (là où est le texte), sans bord visible : le texte ressort."""
+        from PIL import ImageFilter
+        w, h = img.size
+        masque = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(masque).ellipse((w * 0.12, h * 0.05, w * 0.88, h * 0.95), fill=int(255 * force))
+        masque = masque.filter(ImageFilter.GaussianBlur(max(4, h / 3)))
+        return Image.composite(Image.new("RGB", (w, h), (0, 0, 0)), img, masque)
+
+    @staticmethod
+    def dessiner_titre(img):
+        """« LA ROUE » stylisé sur l'image : dégradé de la couleur du fond, contour sombre, légère lueur."""
+        from PIL import ImageFilter
+        w, h = img.size
+        f = police(46)
+        texte = "LA ROUE"
+        masque = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(masque).text((w / 2, h / 2), texte, font=f, anchor="mm", fill=255)
+        lueur = masque.filter(ImageFilter.GaussianBlur(9)).point(lambda v: int(v * 0.8))
+        fond = img.convert("RGB")
+        fond = Image.composite(Image.new("RGB", (w, h), melanger(THEME["accent"], "#000000", 0.2)), fond, lueur)
+        contour = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(contour).text((w / 2, h / 2), texte, font=f, anchor="mm", fill=255,
+                                     stroke_width=3, stroke_fill=255)
+        fond = Image.composite(Image.new("RGB", (w, h), (8, 8, 12)), fond, contour)
+        haut, bas = melanger(THEME["accent"], "#ffffff", 0.75), melanger(THEME["accent"], "#ffffff", 0.1)
+        degrade = Image.new("RGB", (w, h))
+        dd = ImageDraw.Draw(degrade)
+        for y in range(h):
+            dd.line([(0, y), (w, y)], fill=melanger(haut, bas, y / max(1, h - 1)))
+        return Image.composite(degrade, fond, masque)
+
     def habiller(self, *_):
         """Pose le morceau d'image qui se trouve derrière chaque texte : la fenêtre entière a l'image en fond."""
+        if not hasattr(self, "etat"):                  # fenêtre pas encore construite : on le fera juste après
+            return
         if self.source_fond is None:
+            for w in (self.chrono, self.resultat, self.etat, self.titre):
+                if getattr(w, "taille_zone", None):
+                    w.taille_zone = None
+                    padx, pady = getattr(w, "pad_origine", (1, 1))
+                    w.config(image="", padx=padx, pady=pady, bg=FOND)
+            if self.titre.cget("text") != "LA ROUE":
+                self.titre.config(text="LA ROUE")
             if self.photos_fond:
                 for w in list(self.photos_fond):
                     if isinstance(w, str):
@@ -1670,6 +1725,29 @@ class Appli:
                     self.afficher()
             return
         self.root.update_idletasks()
+        L = self.root.winfo_width()
+        # textes qui changent (compteur, résultat, message) : une zone fixe de toute la largeur, sans cadre visible
+        import tkinter.font as tkfont
+        for w in (self.chrono, self.resultat, self.etat):
+            if not hasattr(w, "pad_origine"):
+                w.pad_origine = (w.cget("padx"), w.cget("pady"))
+            texte = w.cget("text") or " "
+            f = tkfont.Font(font=w.cget("font"))
+            lignes = 0
+            wrap = int(float(w.cget("wraplength") or 0))
+            for morceau in texte.split("\n"):
+                lignes += 1 + (int(f.measure(morceau) // wrap) if wrap else 0)
+            haut = lignes * f.metrics("linespace") + 6 if w.cget("text") else 2
+            taille = (L - 30, haut)
+            if getattr(w, "taille_zone", None) != taille:
+                w.taille_zone = taille
+                w.zone_vide = tk.PhotoImage(width=taille[0], height=taille[1])
+                w.config(image=w.zone_vide, compound="center", padx=0, pady=0, bd=0, highlightthickness=0)
+        if getattr(self.titre, "taille_zone", None) is None:
+            self.titre.taille_zone = (380, 66)
+            self.titre.zone_vide = tk.PhotoImage(width=380, height=66)
+            self.titre.config(image=self.titre.zone_vide, text="", padx=0, pady=0, bd=0, highlightthickness=0)
+        self.root.update_idletasks()
         widgets = list(self.widgets_a_habiller())
         for w in widgets:                              # pas de bordure : la taille reste stable
             if isinstance(w, tk.Label) and (int(float(w.cget("bd"))) or int(float(w.cget("highlightthickness")))):
@@ -1683,7 +1761,10 @@ class Appli:
             return
         self.signature_fond = signature
         cx, cy, cw, ch = geo(self.canvas)
-        complet = self.composer_fond(L, H, (cx + self.ROUE / 2, cy + 24 + self.ROUE / 2))
+        cle = (L, H, cx, cy, self.nom_fond)
+        if getattr(self, "cache_fond", (None,))[0] != cle:     # on ne recompose l'image que si la fenêtre a bougé
+            self.cache_fond = (cle, self.composer_fond(L, H, (cx + self.ROUE / 2, cy + 24 + self.ROUE / 2)))
+        complet = self.cache_fond[1]
         photos = {"fenetre": ImageTk.PhotoImage(complet)}
         self.fond_fenetre.config(image=photos["fenetre"])
         self.fond_fenetre.place(x=0, y=0, relwidth=1, relheight=1)
@@ -1692,7 +1773,7 @@ class Appli:
             x, y, lw, lh = geo(w)
             if isinstance(w, tk.Checkbutton):          # case à cocher : simple couleur moyenne derrière
                 moy = complet.crop((x, y, x + lw, y + lh)).resize((1, 1), Image.BOX).getpixel((0, 0))
-                w.config(bg="#%02x%02x%02x" % moy, activebackground="#%02x%02x%02x" % moy)
+                w.config(bg="#%02x%02x%02x" % moy, activebackground="#%02x%02x%02x" % moy, highlightthickness=0)
                 photos[w] = None
                 continue
             px, py = int(float(w.cget("padx"))), int(float(w.cget("pady")))
@@ -1700,6 +1781,10 @@ class Appli:
             if box[2] - box[0] < 1 or box[3] - box[1] < 1:
                 continue
             morceau = complet.crop(box)
+            if w is self.titre:
+                morceau = self.dessiner_titre(morceau)
+            elif w in (self.chrono, self.resultat, self.etat) and w.cget("text"):
+                morceau = self.halo_sombre(morceau)
             moy = "#%02x%02x%02x" % morceau.resize((1, 1), Image.BOX).getpixel((0, 0))
             photos[w] = ImageTk.PhotoImage(morceau)
             w.config(image=photos[w], compound="center", bg=moy)    # le bord éventuel se fond dans l'image
