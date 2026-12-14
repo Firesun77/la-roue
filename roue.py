@@ -1502,7 +1502,9 @@ class Appli:
             chemin = DOSSIER / nom if "/" in nom else DOSSIER_MES_FONDS / nom
             try:
                 img = Image.open(chemin).convert("RGB")          # (GIF : première image)
-                self.source_fond = ImageEnhance.Brightness(img).enhance(0.6)
+                moyenne = sum(img.convert("L").resize((32, 32)).getdata()) / 1024
+                # on n'assombrit que les images claires : une image déjà sombre reste telle quelle
+                self.source_fond = ImageEnhance.Brightness(img).enhance(min(1.0, max(0.55, 70 / max(moyenne, 1))))
                 self.nom_fond = nom
                 THEME["accent"], THEME["contour"] = self.couleurs_du_fond(self.source_fond)
             except (OSError, ValueError):
