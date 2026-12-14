@@ -28,7 +28,7 @@ import tkinter as tk
 import winsound
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps, ImageTk
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFont, ImageOps, ImageTk
 
 DOSSIER = Path(__file__).parent
 SONS = DOSSIER / "sons"
@@ -38,7 +38,7 @@ FICHIER_PERSO = DOSSIER / "perso.txt"         # réglages propres à ce PC (volu
 FICHIER_SURPRISE = DOSSIER / "surprise.txt"   # se souvient si le mode surprise était coché
 FICHIER_RESTE = DOSSIER / "session-restante.txt"  # temps restant d'une session arrêtée avant la fin
 DOSSIER_MES_FONDS = DOSSIER / "mes-fonds"     # images perso de ce PC (jamais envoyées sur GitHub)
-FICHIER_FOND = DOSSIER / "fond.txt"           # fond choisi sur ce PC
+FICHIER_REGLAGES = DOSSIER / "reglages.txt"   # réglages de ce PC : fond, taille de l'image, bord de la roue
 FORMATS_FOND = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 FICHIER_LOG = DOSSIER / "log-video.txt"   # journal des vidéos, pour comprendre un problème
 CACHE = DOSSIER / "cache"                 # son des vidéos, récupéré une seule fois puis lu en local
@@ -56,7 +56,115 @@ FOND2 = "#1c1f27"     # boutons secondaires
 OR = "#ff5a5f"        # couleur d'accent (corail)
 CREME = "#f2f3f7"     # texte clair
 SOMBRE = "#0b0c10"
-THEME = {"accent": OR, "contour": FOND2}      # couleurs de la roue, adaptées au fond choisi
+THEME = {"accent": OR, "contour": FOND2, "bord": "classique"}   # couleurs et style du bord de la roue
+BORDS = [("classique", "Classique"), ("vegetal", "Végétal (lianes et feuilles)"),
+         ("runes", "Runes (pierre gravée)"), ("cristaux", "Cristaux")]
+ZOOMS = [(1.0, "Remplir la fenêtre"), (0.75, "Dézoomer un peu"), (0.45, "Dézoomer beaucoup"),
+         (0.0, "Image entière")]
+
+
+def melanger(c1, c2, t):
+    """Mélange deux couleurs hexa (t=0 : c1, t=1 : c2) -> tuple RGB."""
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)] if isinstance(c1, str) else list(c1)
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)] if isinstance(c2, str) else list(c2)
+    return tuple(int(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def dessiner_bord(cible, c, r_in, r_out, k, style):
+    """Décor du bord de la roue (dessins originaux), aux couleurs du fond choisi. Dessiné sur un calque à part."""
+    from PIL import ImageFilter
+    img = Image.new("RGBA", cible.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    acc = THEME["accent"]
+    r_mid = (r_in + r_out) / 2
+    hasard = random.Random(4)
+    pol = lambda r, a: (c + math.cos(a) * r, c + math.sin(a) * r)
+    lueur = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    dl = ImageDraw.Draw(lueur)
+    if style == "vegetal":
+        d.ellipse((c - r_out, c - r_out, c + r_out, c + r_out), fill=melanger(THEME["contour"], "#0e2416", 0.5))
+        d.ellipse((c - r_in, c - r_in, c + r_in, c + r_in), fill=(0, 0, 0, 0))
+        liane = melanger("#4f8a3c", acc, 0.25)
+        for phase, ep in ((0, 2.6), (math.pi, 2.0)):          # deux lianes entrelacées
+            pts = [pol(r_mid + (r_out - r_in) * 0.22 * math.sin(18 * a + phase), a)
+                   for a in [i * 2 * math.pi / 720 for i in range(721)]]
+            d.line(pts, fill=liane, width=int(ep * k), joint="curve")
+        for i in range(54):                                  # feuilles
+            a = i * 2 * math.pi / 54 + hasard.uniform(-0.03, 0.03)
+            cote = 1 if i % 2 else -1
+            base = pol(r_mid, a)
+            lg, lr = hasard.uniform(7, 10) * k, hasard.uniform(2.6, 3.6) * k
+            ang = a + cote * (math.pi / 2) * 0.7 + math.pi / 2 * 0.2
+            pointe = (base[0] + math.cos(ang) * lg, base[1] + math.sin(ang) * lg)
+            perp = (-math.sin(ang) * lr, math.cos(ang) * lr)
+            milieu = ((base[0] + pointe[0]) / 2, (base[1] + pointe[1]) / 2)
+            feuille = melanger(hasard.choice(["#3f9b4c", "#5cb85c", "#2f7d3e", "#78c46a"]), acc, 0.18)
+            d.polygon([base, (milieu[0] + perp[0], milieu[1] + perp[1]), pointe,
+                       (milieu[0] - perp[0], milieu[1] - perp[1])], fill=feuille)
+            d.line([base, pointe], fill=melanger(feuille, "#0b2010", 0.5), width=max(1, int(0.7 * k)))
+        for i in range(26):                                  # lucioles / baies lumineuses
+            x, y = pol(hasard.uniform(r_in + 2 * k, r_out - 2 * k), hasard.uniform(0, 2 * math.pi))
+            rr = hasard.uniform(1.2, 2.2) * k
+            dl.ellipse((x - rr * 3, y - rr * 3, x + rr * 3, y + rr * 3), fill=acc)
+            d.ellipse((x - rr, y - rr, x + rr, y + rr), fill=melanger(acc, "#ffffff", 0.5))
+    elif style == "runes":
+        n = 40
+        pierre = melanger(THEME["contour"], "#6b7684", 0.55)
+        for i in range(n):                                   # blocs de pierre
+            a0, a1 = i * 360 / n + 0.7, (i + 1) * 360 / n - 0.7
+            teinte = melanger(pierre, hasard.choice(["#000000", "#ffffff"]), hasard.uniform(0, 0.12))
+            d.pieslice((c - r_out, c - r_out, c + r_out, c + r_out), a0, a1, fill=teinte)
+            # petites fissures
+            if hasard.random() < 0.4:
+                am = math.radians(hasard.uniform(a0, a1))
+                d.line([pol(r_out - 1 * k, am), pol(r_out - hasard.uniform(4, 8) * k, am + 0.02)],
+                       fill=melanger(teinte, "#000000", 0.4), width=max(1, int(0.8 * k)))
+        d.ellipse((c - r_in, c - r_in, c + r_in, c + r_in), fill=(0, 0, 0, 0))
+        for i in range(n):                                   # symboles lumineux inventés, un bloc sur deux
+            if i % 2:
+                continue
+            am = math.radians((i + 0.5) * 360 / n)
+            cx_, cy_ = pol(r_mid + 0.5 * k, am)
+            g = random.Random(i * 7 + 3)
+            u = (r_out - r_in) * 0.26
+            grille = [(-1, -1), (0, -1), (1, -1), (-1, 0), (0, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
+            traits = []
+            for _ in range(g.randint(2, 3)):
+                p1, p2 = g.sample(grille, 2)
+                traits.append((p1, p2))
+            ca, sa = math.cos(am + math.pi / 2), math.sin(am + math.pi / 2)
+            vers = lambda p: (cx_ + (p[0] * ca - p[1] * sa) * u, cy_ + (p[0] * sa + p[1] * ca) * u)
+            for p1, p2 in traits:
+                dl.line([vers(p1), vers(p2)], fill=acc, width=int(4 * k))
+                d.line([vers(p1), vers(p2)], fill=melanger(acc, "#ffffff", 0.45), width=max(1, int(1.4 * k)))
+    elif style == "cristaux":
+        d.ellipse((c - r_out, c - r_out, c + r_out, c + r_out), fill=melanger(THEME["contour"], "#000000", 0.3))
+        d.ellipse((c - r_in, c - r_in, c + r_in, c + r_in), fill=(0, 0, 0, 0))
+        for i in range(48):
+            a = i * 2 * math.pi / 48 + hasard.uniform(-0.02, 0.02)
+            grand = i % 2 == 0
+            h = (r_out - r_in) * (0.92 if grand else 0.6)
+            w = (r_out - r_in) * (0.22 if grand else 0.15)
+            base_r = r_in + (r_out - r_in) * 0.06
+            t = (math.cos(a), math.sin(a))
+            n_ = (-t[1], t[0])
+            b = (c + t[0] * base_r, c + t[1] * base_r)
+            pointe = (b[0] + t[0] * h, b[1] + t[1] * h)
+            epaule = lambda sgn: (b[0] + t[0] * h * 0.6 + n_[0] * w * sgn, b[1] + t[1] * h * 0.6 + n_[1] * w * sgn)
+            coul = melanger(acc, hasard.choice(["#ffffff", "#000000"]), hasard.uniform(0.05, 0.3))
+            d.polygon([b, epaule(1), pointe, epaule(-1)], fill=coul)
+            d.polygon([b, epaule(1), pointe], fill=melanger(coul, "#ffffff", 0.35))
+            if grand:
+                dl.polygon([b, epaule(1), pointe, epaule(-1)], fill=acc)
+    if style != "classique":
+        petit = lueur.resize((lueur.width // 4, lueur.height // 4), Image.BILINEAR).filter(ImageFilter.GaussianBlur(3))
+        lueur = petit.resize(lueur.size, Image.BILINEAR)
+        lueur.putalpha(lueur.getchannel("A").point(lambda v: v * 7 // 10))
+        img.alpha_composite(lueur)
+        trou = Image.new("L", img.size, 255)                # rien ne doit déborder sur les parts
+        ImageDraw.Draw(trou).ellipse((c - r_in, c - r_in, c + r_in, c + r_in), fill=0)
+        img.putalpha(ImageChops.multiply(img.getchannel("A"), trou))
+        cible.alpha_composite(img)
 
 
 def eclaircir(hexa, f=0.25):
@@ -790,7 +898,13 @@ def dessiner_roue(effets, taille, dore=False, arcenciel=False):
         img.alpha_composite(couche, (int(x), int(y)))
     # décorations du contour : graduations fines, points aux séparations, étoiles de rareté
     rm = c - anneau / 2 - 1.5 * k
-    for j in range(72):
+    style = "classique" if (dore or arcenciel) else THEME.get("bord", "classique")
+    if style != "classique":
+        dessiner_bord(img, c, c - anneau + 4 * k, c, k, style)
+        # le décor ne doit pas déborder sur les parts : on redessine le liseré d'accent par-dessus
+        d.ellipse((anneau - 4 * k, anneau - 4 * k, S - anneau + 4 * k, S - anneau + 4 * k),
+                  outline=THEME["accent"], width=int(3 * k))
+    for j in range(72 if style == "classique" else 0):
         a = math.radians(j * 5)
         r1, r2 = rm - 2.5 * k, rm + 2.5 * k
         d.line((c + math.cos(a) * r1, c + math.sin(a) * r1, c + math.cos(a) * r2, c + math.sin(a) * r2),
@@ -1195,10 +1309,13 @@ class Appli:
         reglages.bind("<Enter>", lambda e: reglages.config(fg=CREME))
         reglages.bind("<Leave>", lambda e: reglages.config(fg=DISCRET))
         reglages.bind("<Button-1>", lambda e: self.menu_reglages(e))
+        self.reglages = self.lire_reglages()
+        THEME["bord"] = self.reglages.get("bord", "classique")
         try:
-            self.choisir_fond(FICHIER_FOND.read_text(encoding="utf-8").strip(), sauver=False)
-        except OSError:
-            pass
+            self.zoom_fond = float(self.reglages.get("zoom", "1"))
+        except ValueError:
+            self.zoom_fond = 1.0
+        self.choisir_fond(self.reglages.get("fond", ""), sauver=False)
         self.bouton_reprendre = tk.Label(self.root, text="", bg=FOND2, fg="#ffd54a", cursor="hand2",
                                          font=("Bahnschrift SemiBold", 10), padx=12, pady=6)
         self.bouton_reprendre.bind("<Button-1>", lambda e: self.reprendre_session())
@@ -1310,7 +1427,75 @@ class Appli:
         fonds.add_separator()
         fonds.add_command(label="📁  Ouvrir le dossier « mes-fonds »", command=lambda: os.startfile(DOSSIER_MES_FONDS))
         menu.add_cascade(label="🖼  Fond de la roue", menu=fonds)
+        zooms = tk.Menu(menu, **style)
+        for valeur, titre in ZOOMS:
+            zooms.add_command(label=("✔  " if abs(valeur - self.zoom_fond) < 0.01 else "     ") + titre,
+                              command=lambda v=valeur: self.choisir_zoom(v))
+        menu.add_cascade(label="🔍  Taille de l'image", menu=zooms,
+                         state="normal" if self.source_fond is not None else "disabled")
+        bords = tk.Menu(menu, **style)
+        for cle, titre in BORDS:
+            bords.add_command(label=("✔  " if cle == THEME["bord"] else "     ") + titre,
+                              command=lambda c=cle: self.choisir_bord(c))
+        menu.add_cascade(label="⭕  Bord de la roue", menu=bords)
         menu.tk_popup(evenement.x_root, evenement.y_root)
+
+    # ---------- réglages de ce PC (reglages.txt : une ligne « clé=valeur » par réglage) ----------
+    @staticmethod
+    def lire_reglages():
+        reglages = {}
+        try:
+            for ligne in FICHIER_REGLAGES.read_text(encoding="utf-8").splitlines():
+                if "=" in ligne:
+                    cle, valeur = ligne.split("=", 1)
+                    reglages[cle.strip()] = valeur.strip()
+        except OSError:
+            pass
+        return reglages
+
+    def sauver_reglage(self, cle, valeur):
+        self.reglages[cle] = str(valeur)
+        try:
+            FICHIER_REGLAGES.write_text("".join(f"{c}={v}\n" for c, v in self.reglages.items()), encoding="utf-8")
+        except OSError:
+            pass
+
+    def choisir_zoom(self, valeur):
+        self.zoom_fond = valeur
+        self.sauver_reglage("zoom", valeur)
+        self.signature_fond = None
+        self.habiller()
+
+    def choisir_bord(self, cle):
+        THEME["bord"] = cle
+        self.sauver_reglage("bord", cle)
+        if getattr(self, "base", None) is not None and not self.en_cours:
+            self.preparer_roue(dore=getattr(self, "roue_doree", False))
+
+    def composer_fond(self, L, H):
+        """Image à la taille de la fenêtre. Dézoomée : l'image est plus petite, et le reste de la fenêtre est
+        prolongé avec une version très floue de la même image (les bords se fondent)."""
+        from PIL import ImageFilter
+        src = self.source_fond
+        couvrir = max(L / src.width, H / src.height)
+        contenir = min(L / src.width, H / src.height)
+        echelle = contenir + (couvrir - contenir) * self.zoom_fond
+        if echelle >= couvrir - 1e-3:
+            return ImageOps.fit(src, (L, H), Image.LANCZOS)
+        flou = ImageOps.fit(src, (L // 8, H // 8), Image.BILINEAR).filter(ImageFilter.GaussianBlur(6))
+        fond = ImageEnhance.Brightness(flou.resize((L, H), Image.BICUBIC)).enhance(0.75)
+        w, h = int(src.width * echelle), int(src.height * echelle)
+        image = src.resize((w, h), Image.LANCZOS)
+        if w > L or h > H:                               # encore plus grande que la fenêtre d'un côté : on recadre
+            x0, y0 = max(0, (w - L) // 2), max(0, (h - H) // 2)
+            image = image.crop((x0, y0, x0 + min(w, L), y0 + min(h, H)))
+            w, h = image.size
+        masque = Image.new("L", (w, h), 0)               # bords adoucis pour se fondre dans le flou
+        marge = max(4, min(w, h) // 12)
+        ImageDraw.Draw(masque).rectangle((marge, marge, w - marge, h - marge), fill=255)
+        masque = masque.filter(ImageFilter.GaussianBlur(marge / 2))
+        fond.paste(image, ((L - w) // 2, (H - h) // 2), masque)
+        return fond
 
     @staticmethod
     def couleurs_du_fond(img):
@@ -1346,10 +1531,7 @@ class Appli:
         if self.source_fond is None:
             THEME["accent"], THEME["contour"] = OR, FOND2
         if sauver:
-            try:
-                FICHIER_FOND.write_text(self.nom_fond, encoding="utf-8")
-            except OSError:
-                pass
+            self.sauver_reglage("fond", self.nom_fond)
         # couleurs : flèche, bouton LANCER, roue
         self.img_fleche = ImageTk.PhotoImage(dessiner_fleche())
         self.canvas.itemconfig(self.id_fleche, image=self.img_fleche)
@@ -1396,11 +1578,11 @@ class Appli:
         rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
         L, H = self.root.winfo_width(), self.root.winfo_height()
         geo = lambda w: (w.winfo_rootx() - rx, w.winfo_rooty() - ry, w.winfo_width(), w.winfo_height())
-        signature = (L, H, self.nom_fond, tuple((str(w), geo(w)) for w in widgets + [self.canvas]))
+        signature = (L, H, self.nom_fond, self.zoom_fond, tuple((str(w), geo(w)) for w in widgets + [self.canvas]))
         if signature == self.signature_fond:
             return
         self.signature_fond = signature
-        complet = ImageOps.fit(self.source_fond, (L, H), Image.LANCZOS)
+        complet = self.composer_fond(L, H)
         photos = {"fenetre": ImageTk.PhotoImage(complet)}
         self.fond_fenetre.config(image=photos["fenetre"])
         self.fond_fenetre.place(x=0, y=0, relwidth=1, relheight=1)
