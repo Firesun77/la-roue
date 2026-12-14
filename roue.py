@@ -100,7 +100,7 @@ SOMBRE = "#0b0c10"
 THEME = {"accent": OR, "contour": FOND2, "bord": "classique"}   # couleurs et style du bord de la roue
 BORDS = [("classique", "Classique"), ("vegetal", "Végétal (lianes et feuilles)"),
          ("runes", "Runes (pierre gravée)"), ("cristaux", "Cristaux")]
-ESPACE_FOND = 500        # avec un fond : la fenêtre s'élargit, cette zone libre montre le sujet de l'image
+MARGE_ROUE = 95          # marge à gauche et à droite de la roue (place pour le décor des fonds) : fenêtre de 660 px
 
 
 def melanger(c1, c2, t):
@@ -1287,15 +1287,12 @@ class Appli:
 
         t = self.ROUE
         self.canvas = tk.Canvas(self.root, width=t, height=t + 24, bg=FOND, highlightthickness=0)
-        self.canvas.pack(padx=24)
+        self.canvas.pack(padx=MARGE_ROUE)
         self.img_roue = None
         self.img_fond = None
         self.fond = None                  # image de fond (PIL, déjà assombrie) ou None = fond sobre
         self.id_fond = self.canvas.create_image(0, 0, anchor="nw")
         self.fond_fenetre = tk.Label(self.root, bd=0, bg=FOND)   # image de fond de toute la fenêtre
-        self.vide_espace = tk.PhotoImage(width=ESPACE_FOND, height=1)
-        self.espace = tk.Label(self.root, image=self.vide_espace, bd=0, padx=0, pady=0, bg=FOND)
-        self.sujet_fond = (0.5, 0.5)
         self.source_fond = None
         self.photos_fond = {}
         self.signature_fond = None
@@ -1542,24 +1539,15 @@ class Appli:
         if getattr(self, "base", None) is not None and not self.en_cours:
             self.preparer_roue(dore=getattr(self, "roue_doree", False))
 
-    @staticmethod
-    def trouver_sujet(img):
-        """Où est le sujet principal de l'image (0..1, 0..1) : zones contrastées, détaillées, colorées, claires."""
-        from PIL import ImageFilter
-        p = img.convert("RGB").resize((96, 96))
-        g = p.convert("L")
-        contraste = ImageChops.difference(g, g.filter(ImageFilter.GaussianBlur(8)))
-        bords = g.filter(ImageFilter.FIND_EDGES)
-        sat = p.convert("HSV").getchannel("S")
-        vals = sorted(((c * 1.0 + e * 0.5 + s_ * 0.15 + l * 0.35, i % 96, i // 96)
-                       for i, (c, e, s_, l) in enumerate(zip(contraste.getdata(), bords.getdata(),
-                                                             sat.getdata(), g.getdata()))), reverse=True)
-        top = vals[:len(vals) // 10]
-        return (sum(x for _, x, _ in top) / len(top) / 96, sum(y for _, _, y in top) / len(top) / 96)
-
-    def composer_fond(self, L, H):
-        """L'image remplit la fenêtre (même taille qu'en sobre). Faite avec le gabarit, elle tombe pile autour de la roue."""
-        return ImageOps.fit(self.source_fond, (L, H), Image.LANCZOS)
+    def composer_fond(self, L, H, centre):
+        """L'image remplit la fenêtre. Faite avec le gabarit, elle tombe pile autour de la roue ; sinon, son milieu
+        est placé sur le centre de la roue (là où les images générées mettent leur cercle)."""
+        src = self.source_fond
+        e = max(L / src.width, H / src.height)
+        w, h = round(src.width * e), round(src.height * e)
+        x0 = int(min(max(w / 2 - centre[0], 0), w - L))
+        y0 = int(min(max(h / 2 - centre[1], 0), h - H))
+        return src.resize((w, h), Image.LANCZOS).crop((x0, y0, x0 + L, y0 + H))
 
     @staticmethod
     def couleurs_du_fond(img):
@@ -1600,7 +1588,6 @@ class Appli:
                     self.etat.config(text=f"🖼 Impossible d'ouvrir l'image « {nom} »")
         if self.source_fond is None:
             THEME["accent"], THEME["contour"] = OR, FOND2
-            self.espace.pack_forget()
         if sauver:
             self.sauver_reglage("fond", self.nom_fond)
         # couleurs : flèche, bouton LANCER, roue
@@ -1653,7 +1640,8 @@ class Appli:
         if signature == self.signature_fond:
             return
         self.signature_fond = signature
-        complet = self.composer_fond(L, H)
+        cx, cy, cw, ch = geo(self.canvas)
+        complet = self.composer_fond(L, H, (cx + self.ROUE / 2, cy + 24 + self.ROUE / 2))
         photos = {"fenetre": ImageTk.PhotoImage(complet)}
         self.fond_fenetre.config(image=photos["fenetre"])
         self.fond_fenetre.place(x=0, y=0, relwidth=1, relheight=1)
