@@ -38,6 +38,7 @@ FICHIER_PERSO = DOSSIER / "perso.txt"         # réglages propres à ce PC (volu
 FICHIER_SURPRISE = DOSSIER / "surprise.txt"   # se souvient si le mode surprise était coché
 FICHIER_RESTE = DOSSIER / "session-restante.txt"  # temps restant d'une session arrêtée avant la fin
 DOSSIER_FONDS = DOSSIER / "illustrations"    # illustrations de fond fournies avec la roue (mises à jour)
+DOSSIER_MES_FONDS = DOSSIER / "mes-fonds"     # images perso de ce PC (jamais envoyées sur GitHub)
 FICHIER_FOND = DOSSIER / "fond.txt"           # fond choisi sur ce PC
 FORMATS_FOND = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 NOMS_FONDS = {"tactique-neon": "Tactique néon", "oeufs-legendaires": "Œufs légendaires",
@@ -59,6 +60,7 @@ FOND2 = "#1c1f27"     # boutons secondaires
 OR = "#ff5a5f"        # couleur d'accent (corail)
 CREME = "#f2f3f7"     # texte clair
 SOMBRE = "#0b0c10"
+THEME = {"accent": OR, "contour": FOND2}      # couleurs de la roue, adaptées au fond choisi
 DISCRET = "#8a90a2"      # texte discret
 PARTS = ["#ff5a5f", "#ffb400", "#00c2a8", "#3a86ff", "#ff6fb5", "#8ac926", "#ff8c42", "#5c677d"]
 
@@ -737,10 +739,10 @@ def dessiner_roue(effets, taille, dore=False, arcenciel=False):
         teintes = ["#%02x%02x%02x" % tuple(int(c * 255) for c in colorsys.hsv_to_rgb(i / len(effets), 0.75, 0.95))
                    for i in range(len(effets))]
     # anneau extérieur sombre + fin liseré d'accent
-    d.ellipse((0, 0, S - 1, S - 1), fill=FOND2)
+    d.ellipse((0, 0, S - 1, S - 1), fill=THEME["contour"])
     anneau = 22 * k
     d.ellipse((anneau - 3 * k, anneau - 3 * k, S - anneau + 3 * k, S - anneau + 3 * k),
-              fill="#ffd54a" if dore else OR)
+              fill="#ffd54a" if dore else THEME["accent"])
     d.ellipse((anneau, anneau, S - anneau, S - anneau), fill=SOMBRE)
     # parts
     r_int = c - anneau - 2 * k
@@ -802,7 +804,7 @@ def dessiner_roue(effets, taille, dore=False, arcenciel=False):
             a = math.radians(a0 + ext / 2 + (s_ - (nb - 1) / 2) * ecart)
             etoile(d, c + math.cos(a) * rm, c + math.sin(a) * rm, 5.5 * k, coul)
     # moyeu
-    for r, coul in ((40 * k, SOMBRE), (36 * k, FOND2), (24 * k, "#f2b705" if dore else OR)):
+    for r, coul in ((40 * k, SOMBRE), (36 * k, FOND2), (24 * k, "#f2b705" if dore else THEME["accent"])):
         d.ellipse((c - r, c - r, c + r, c + r), fill=coul)
     etoile(d, c, c, 13 * k, "white")
     return img.resize((taille, taille), Image.LANCZOS)
@@ -1068,8 +1070,8 @@ def dessiner_fleche():
     # épingle : rond + pointe
     d.polygon([(cx - r * 0.72, cy + r * 0.62), (cx + r * 0.72, cy + r * 0.62), (cx, h - 3 * k)], fill=CREME)
     d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=CREME)
-    d.polygon([(cx - r * 0.55, cy + r * 0.62), (cx + r * 0.55, cy + r * 0.62), (cx, h - 9 * k)], fill=OR)
-    d.ellipse((cx - r + 4 * k, cy - r + 4 * k, cx + r - 4 * k, cy + r - 4 * k), fill=OR)
+    d.polygon([(cx - r * 0.55, cy + r * 0.62), (cx + r * 0.55, cy + r * 0.62), (cx, h - 9 * k)], fill=THEME["accent"])
+    d.ellipse((cx - r + 4 * k, cy - r + 4 * k, cx + r - 4 * k, cy + r - 4 * k), fill=THEME["accent"])
     d.ellipse((cx - 5 * k, cy - 5 * k, cx + 5 * k, cy + 5 * k), fill="white")
     return img.resize((w // k, h // k), Image.LANCZOS)
 
@@ -1137,7 +1139,7 @@ class Appli:
         self.id_fond = self.canvas.create_image(-MARGE_FOND, 0, anchor="nw")
         self.id_roue = self.canvas.create_image(t / 2, t / 2 + 24)
         self.img_fleche = ImageTk.PhotoImage(dessiner_fleche())
-        self.canvas.create_image(t / 2, 32, image=self.img_fleche)
+        self.id_fleche = self.canvas.create_image(t / 2, 32, image=self.img_fleche)
         self.id_flash = None
 
         self.resultat = tk.Label(self.root, text="Prête à tourner", bg=FOND, fg=CREME,
@@ -1278,30 +1280,71 @@ class Appli:
         actuel = getattr(self, "nom_fond", "")
         fonds.add_command(label=("✔  " if not actuel else "     ") + "Sobre (par défaut)",
                           command=lambda: self.choisir_fond(""))
-        try:
-            images = sorted(f.name for f in DOSSIER_FONDS.iterdir() if f.suffix.lower() in FORMATS_FOND)
-        except OSError:
-            images = []
-        for nom in images:
-            titre = nom.rsplit(".", 1)[0]
-            fonds.add_command(label=("✔  " if nom == actuel else "     ") + NOMS_FONDS.get(titre, titre),
-                              command=lambda n=nom: self.choisir_fond(n))
+        DOSSIER_MES_FONDS.mkdir(exist_ok=True)
+        for dossier, titre in ((DOSSIER_FONDS, "Illustrations de la roue"), (DOSSIER_MES_FONDS, "Mes fonds")):
+            try:
+                images = sorted(f.name for f in dossier.iterdir() if f.suffix.lower() in FORMATS_FOND)
+            except OSError:
+                images = []
+            if not images:
+                continue
+            fonds.add_separator()
+            fonds.add_command(label=titre, state="disabled")
+            for nom in images:
+                chemin = f"{dossier.name}/{nom}"
+                court = nom.rsplit(".", 1)[0]
+                fonds.add_command(label=("✔  " if chemin == actuel else "     ") + NOMS_FONDS.get(court, court),
+                                  command=lambda c=chemin: self.choisir_fond(c))
+        fonds.add_separator()
+        fonds.add_command(label="📁  Ouvrir le dossier « mes-fonds »", command=lambda: os.startfile(DOSSIER_MES_FONDS))
         menu.add_cascade(label="🖼  Fond de la roue", menu=fonds)
         menu.tk_popup(evenement.x_root, evenement.y_root)
 
+    @staticmethod
+    def couleurs_du_fond(img):
+        """Couleur d'accent (la plus vive de l'image) et contour sombre teinté, pour habiller la roue."""
+        import colorsys
+        pixels = list(img.convert("RGB").resize((64, 64)).getdata())
+        hsv = [(colorsys.rgb_to_hsv(*(v / 255 for v in p)), p) for p in pixels]
+        vifs = sorted((h for h in hsv if h[0][1] > 0.35 and h[0][2] > 0.4), key=lambda h: -h[0][1] * h[0][2])
+        if len(vifs) > len(pixels) * 0.02:
+            choix = [p for _, p in vifs[:max(8, len(vifs) // 8)]]
+        else:                                         # image presque en noir et blanc : accent argenté
+            choix = [p for _, p in sorted(hsv, key=lambda h: -h[0][2])[:len(pixels) // 20]]
+        moy = [sum(p[i] for p in choix) / len(choix) for i in range(3)]
+        h, sat, v = colorsys.rgb_to_hsv(*(x / 255 for x in moy))
+        accent = colorsys.hsv_to_rgb(h, min(1, sat * 1.15), max(0.85, v))
+        contour = colorsys.hsv_to_rgb(h, min(0.5, sat * 0.6), 0.16)
+        hexa = lambda c: "#%02x%02x%02x" % tuple(int(x * 255) for x in c)
+        return hexa(accent), hexa(contour)
+
     def choisir_fond(self, nom, sauver=True):
-        """Image de fond derrière la roue, recadrée et assombrie pour que la roue reste lisible."""
+        """Image de fond derrière la roue (fixe ou GIF animé), recadrée ; la roue prend ses couleurs."""
         t = self.ROUE
-        self.fond, self.nom_fond = None, ""
+        taille = (t + 2 * MARGE_FOND, t + 24 + MARGE_FOND // 3)
+        self.fond, self.nom_fond, self.images_fond = None, "", []
+        self.index_fond = getattr(self, "index_fond", 0) + 1        # arrête l'animation précédente
         if nom:
+            chemin = DOSSIER / nom if "/" in nom else DOSSIER_FONDS / nom
             try:
-                img = ImageOps.fit(Image.open(DOSSIER_FONDS / nom).convert("RGB"),
-                                   (t + 2 * MARGE_FOND, t + 24 + MARGE_FOND // 3), Image.LANCZOS)
-                self.fond = ImageEnhance.Brightness(img).enhance(0.85)   # déjà sombres : juste un peu
+                source = Image.open(chemin)
+                perso = chemin.parent == DOSSIER_MES_FONDS
+                lum = 0.6 if perso else 0.85             # images perso souvent claires : on assombrit plus
+                durees = []
+                for i in range(min(getattr(source, "n_frames", 1), 120)):
+                    source.seek(i)
+                    img = ImageOps.fit(source.convert("RGB"), taille, Image.LANCZOS)
+                    self.images_fond.append(ImageEnhance.Brightness(img).enhance(lum))
+                    durees.append(max(20, source.info.get("duration", 80) or 80))
+                self.fond = self.images_fond[0]
                 self.nom_fond = nom
+                THEME["accent"], THEME["contour"] = self.couleurs_du_fond(self.fond)
             except (OSError, ValueError):
+                self.images_fond = []
                 if sauver:
                     self.etat.config(text=f"🖼 Impossible d'ouvrir l'image « {nom} »")
+        if not self.fond:
+            THEME["accent"], THEME["contour"] = OR, FOND2
         self.img_fond = ImageTk.PhotoImage(self.fond) if self.fond else None
         self.canvas.itemconfig(self.id_fond, image=self.img_fond or "")
         m = MARGE_FOND if self.fond else 0           # on élargit la zone (mêmes coordonnées grâce à scrollregion)
@@ -1313,8 +1356,26 @@ class Appli:
                 FICHIER_FOND.write_text(self.nom_fond, encoding="utf-8")
             except OSError:
                 pass
-        if getattr(self, "base", None) is not None:
-            self.afficher()
+        # la flèche et la roue reprennent les couleurs du fond
+        self.img_fleche_pil = dessiner_fleche()
+        if hasattr(self, "id_fleche"):
+            self.img_fleche = ImageTk.PhotoImage(self.img_fleche_pil)
+            self.canvas.itemconfig(self.id_fleche, image=self.img_fleche)
+        if getattr(self, "base", None) is not None and not self.en_cours:
+            self.preparer_roue(dore=getattr(self, "roue_doree", False))
+        if len(self.images_fond) > 1:
+            self.animer_fond(self.index_fond, 0, durees)
+
+    def animer_fond(self, jeton, i, durees):
+        """GIF animé : on change l'image de fond ; la roue est recomposée par-dessus."""
+        if jeton != self.index_fond or not self.images_fond:
+            return
+        i %= len(self.images_fond)
+        self.fond = self.images_fond[i]
+        self.img_fond.paste(self.fond)
+        if not self.en_cours and getattr(self, "base", None) is not None:
+            self.afficher()                          # pendant un tour, la roue se redessine déjà toute seule
+        self.root.after(durees[i], lambda: self.animer_fond(jeton, i + 1, durees))
 
     def surveiller_fichier(self):
         """Redessine la roue dès que effets.txt est enregistré."""
