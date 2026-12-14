@@ -1236,14 +1236,62 @@ def dessiner_fleche():
 evenements = queue.Queue()
 
 
+# raccourcis clavier globaux (marchent même en jeu) : modifiables dans le menu ⚙, gardés dans reglages.txt
+MOD_ALT, MOD_CTRL, MOD_SHIFT = 0x0001, 0x0002, 0x0004
+RACCOURCIS_DEFAUT = {"roue": "Ctrl+Alt+R", "panique": "Ctrl+Alt+S"}
+RACCOURCIS = dict(RACCOURCIS_DEFAUT)
+FIL_RACCOURCIS = {"id": None}
+WM_REENREGISTRER, WM_SUSPENDRE = 0x8001, 0x8002
+
+
+def lire_raccourci(texte):
+    """« Ctrl+Alt+R » -> (modificateurs, code de touche Windows), ou None si invalide."""
+    mods, touche = 0, None
+    for morceau in texte.split("+"):
+        m = morceau.strip().lower()
+        if m in ("ctrl", "control"):
+            mods |= MOD_CTRL
+        elif m == "alt":
+            mods |= MOD_ALT
+        elif m in ("maj", "shift"):
+            mods |= MOD_SHIFT
+        elif len(m) == 1 and m.isalnum():
+            touche = ord(m.upper())
+        elif m.startswith("f") and m[1:].isdigit() and 1 <= int(m[1:]) <= 12:
+            touche = 0x6F + int(m[1:])
+        else:
+            return None
+    # au moins Ctrl ou Alt : un raccourci ne doit jamais « voler » une touche normale du jeu
+    if touche is None or not mods & (MOD_CTRL | MOD_ALT):
+        return None
+    return mods, touche
+
+
 def ecouter_raccourcis():
-    MOD = 0x0001 | 0x0002 | 0x4000  # Alt + Ctrl + pas de répétition
-    user32.RegisterHotKey(None, 1, MOD, ord("R"))
-    user32.RegisterHotKey(None, 2, MOD, ord("S"))
+    FIL_RACCOURCIS["id"] = ctypes.windll.kernel32.GetCurrentThreadId()
+
+    def enregistrer():
+        for i, action in enumerate(("roue", "panique"), start=1):
+            user32.UnregisterHotKey(None, i)
+            r = lire_raccourci(RACCOURCIS[action]) or lire_raccourci(RACCOURCIS_DEFAUT[action])
+            if not user32.RegisterHotKey(None, i, r[0] | 0x4000, r[1]):     # 0x4000 : pas de répétition
+                evenements.put(("etat", f"⌨ {RACCOURCIS[action]} est déjà utilisé par un autre programme : "
+                                        "choisis-en un autre dans ⚙"))
+    enregistrer()
     msg = wt.MSG()
     while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
         if msg.message == 0x0312:  # WM_HOTKEY
             evenements.put("roue" if msg.wParam == 1 else "panique")
+        elif msg.message == WM_REENREGISTRER:
+            enregistrer()
+        elif msg.message == WM_SUSPENDRE:
+            user32.UnregisterHotKey(None, 1)
+            user32.UnregisterHotKey(None, 2)
+
+
+def prevenir_fil_raccourcis(message):
+    if FIL_RACCOURCIS["id"]:
+        user32.PostThreadMessageW(FIL_RACCOURCIS["id"], message, 0, 0)
 
 
 # ====================================================================== INTERFACE
@@ -1394,6 +1442,9 @@ class Appli:
         self.preparer_roue()
 
         self.root.protocol("WM_DELETE_WINDOW", self.fermer)
+        for action in RACCOURCIS:
+            if lire_raccourci(self.reglages.get(f"raccourci_{action}", "")):
+                RACCOURCIS[action] = self.reglages[f"raccourci_{action}"]
         threading.Thread(target=ecouter_raccourcis, daemon=True).start()
         self.root.after(100, self.boucle)
         self.root.after(1500, self.surveiller_fichier)
@@ -1485,7 +1536,6 @@ class Appli:
                 fonds.add_command(label=("✔  " if chemin == actuel else "     ") + nom.rsplit(".", 1)[0],
                                   command=lambda c=chemin: self.choisir_fond(c))
             fonds.add_separator()
-            fonds.add_command(label="📁  Ouvrir « mes-fonds »", command=lambda: os.startfile(DOSSIER_MES_FONDS))
             fonds.add_command(label="📦  Préparer les fonds partagés (chiffrés)…", command=self.preparer_pack)
         menu.add_cascade(label="🖼  Fond de la roue", menu=fonds)
         if self.fonds_partages and not EST_AUTEUR:
@@ -1495,10 +1545,71 @@ class Appli:
             bords.add_command(label=("✔  " if cle == THEME["bord"] else "     ") + titre,
                               command=lambda c=cle: self.choisir_bord(c))
         menu.add_cascade(label="⭕  Bord de la roue", menu=bords)
-        menu.add_separator()
-        menu.add_command(label="⌨  Ctrl+Alt+R : lancer la roue", state="disabled")
-        menu.add_command(label="⌨  Ctrl+Alt+S : tout annuler", state="disabled")
+        raccourcis = tk.Menu(menu, **style)
+        for action, titre in (("roue", "Lancer la roue"), ("panique", "Tout annuler")):
+            raccourcis.add_command(label=f"{titre} :  {RACCOURCIS[action]}   (changer…)",
+                                   command=lambda a=action, t=titre: self.changer_raccourci(a, t))
+        raccourcis.add_separator()
+        raccourcis.add_command(label="Remettre Ctrl+Alt+R / Ctrl+Alt+S", command=self.raccourcis_par_defaut)
+        menu.add_cascade(label="⌨  Raccourcis clavier", menu=raccourcis)
         menu.tk_popup(evenement.x_root, evenement.y_root)
+
+    def raccourcis_par_defaut(self):
+        for action, defaut in RACCOURCIS_DEFAUT.items():
+            RACCOURCIS[action] = defaut
+            self.sauver_reglage(f"raccourci_{action}", defaut)
+        prevenir_fil_raccourcis(WM_REENREGISTRER)
+        self.etat.config(text="⌨ Raccourcis remis : Ctrl+Alt+R lance la roue, Ctrl+Alt+S annule tout")
+
+    def changer_raccourci(self, action, titre):
+        """Petite fenêtre : on appuie sur la nouvelle combinaison (avec Ctrl ou Alt). Échap pour annuler."""
+        prevenir_fil_raccourcis(WM_SUSPENDRE)       # sinon l'ancien raccourci se déclencherait pendant la saisie
+        fen = tk.Toplevel(self.root)
+        fen.title("Raccourci")
+        fen.configure(bg=FOND)
+        fen.resizable(False, False)
+        fen.transient(self.root)
+        tk.Label(fen, text=f"Nouveau raccourci pour « {titre} »", bg=FOND, fg=CREME,
+                 font=("Bahnschrift SemiBold", 12)).pack(padx=24, pady=(18, 4))
+        info = tk.Label(fen, text="Appuie sur la combinaison voulue (avec Ctrl ou Alt)\nÉchap pour annuler",
+                        bg=FOND, fg=DISCRET, font=("Bahnschrift", 10), justify="center")
+        info.pack(padx=24, pady=(0, 18))
+
+        def fermer(_=None):
+            prevenir_fil_raccourcis(WM_REENREGISTRER)
+            fen.destroy()
+
+        def touche(ev):
+            if ev.keysym == "Escape":
+                return fermer()
+            if ev.keysym in ("Control_L", "Control_R", "Alt_L", "Alt_R", "Shift_L", "Shift_R", "Meta_L", "Meta_R"):
+                return
+            morceaux = []
+            if ev.state & 0x4:
+                morceaux.append("Ctrl")
+            if ev.state & (0x20000 | 0x8):                # Alt (Windows : 0x20000)
+                morceaux.append("Alt")
+            if ev.state & 0x1:
+                morceaux.append("Maj")
+            nom = ev.keysym.upper() if len(ev.keysym) == 1 else ev.keysym
+            texte = "+".join(morceaux + [nom])
+            autre = "panique" if action == "roue" else "roue"
+            if not lire_raccourci(texte):
+                info.config(text=f"« {texte} » ne marche pas : il faut Ctrl ou Alt + une lettre, un chiffre ou F1-F12",
+                            fg="#ff8a80")
+                return
+            if lire_raccourci(texte) == lire_raccourci(RACCOURCIS[autre]):
+                info.config(text=f"« {texte} » sert déjà à l'autre action", fg="#ff8a80")
+                return
+            RACCOURCIS[action] = texte
+            self.sauver_reglage(f"raccourci_{action}", texte)
+            self.etat.config(text=f"⌨ {titre} : {texte}")
+            fermer()
+
+        fen.bind("<KeyPress>", touche)
+        fen.protocol("WM_DELETE_WINDOW", fermer)
+        fen.grab_set()
+        fen.focus_force()
 
     def demander_code(self, titre, texte):
         from tkinter import simpledialog

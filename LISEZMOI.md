@@ -15,6 +15,8 @@ rien d'injecté. Uniquement des réglages Windows et des sons.
 ## Utilisation
 - **LANCER** ou **Ctrl+Alt+R** (même en jeu) : lance la roue
 - **Tout annuler** ou **Ctrl+Alt+S** : coupe tous les effets
+- Les deux raccourcis se changent dans le menu **⚙** (en haut à droite) → **⌨ Raccourcis clavier**
+  (toujours avec Ctrl ou Alt, pour ne jamais gêner les touches du jeu).
 - Fermer la fenêtre annule aussi tout.
 - Mets tes jeux en **plein écran fenêtré / sans bordure** pour que les effets s'appliquent.
 
